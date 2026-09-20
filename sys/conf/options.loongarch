@@ -1,0 +1,2 @@
+LoongArch			opt_global.h	# For cpu LoongArch to work
+INTRNG				opt_global.h
