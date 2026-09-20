@@ -53,6 +53,9 @@
 #elif defined(__arm__)
 #define	BREAKPOINT_INSTR	0xe7ffffff	/* bkpt */
 #define	BREAKPOINT_INSTR_SZ	4
+#elif defined(__loongarch__)
+#define	BREAKPOINT_INSTR	0x002a0004	/* break 0x4 (BRK_USERBP) */
+#define	BREAKPOINT_INSTR_SZ	4
 #elif defined(__powerpc__)
 #define	BREAKPOINT_INSTR	0x7fe00008	/* trap */
 #define	BREAKPOINT_INSTR_SZ	4
