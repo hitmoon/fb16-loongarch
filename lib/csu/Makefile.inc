@@ -13,7 +13,11 @@ MK_SSP=	no
 OBJS+=	Scrt1.o crt1.o gcrt1.o
 OBJS+=	crtbegin.o crtbeginS.o crtbeginT.o
 OBJS+=	crtend.o crtendS.o
+# crti.o/crtn.o provide the obsolete _init/_fini interface.  New
+# architectures support .init_array/.fini_array only and do not build them.
+.if ${MACHINE_CPUARCH} != "loongarch"
 OBJS+=	crti.o crtn.o
+.endif
 
 CRT1OBJS+=	crtbrand.o feature_note.o ignore_init_note.o
 
@@ -72,11 +76,13 @@ crtbeginS.o crtendS.o:
 	${CC} ${CFLAGS} -I${.CURDIR} ${CFLAGS_CRTS} -c -o ${.TARGET} \
 	    ${.ALLSRC:N*.h:[1]}
 
+.if ${MACHINE_CPUARCH} != "loongarch"
 crti_s.o: crti.S
 	${CC} ${CFLAGS} ${ACFLAGS} -c ${.ALLSRC:M*.S} -o ${.TARGET}
 
 crti.o: crti_s.o crtbrand.o
 	${LD} ${_LDFLAGS} -o ${.TARGET} -r ${.ALLSRC:M*.o}
+.endif
 
 .endif
 
