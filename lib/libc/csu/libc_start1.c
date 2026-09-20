@@ -38,8 +38,10 @@ extern void (*__init_array_start[])(int, char **, char **) __hidden;
 extern void (*__init_array_end[])(int, char **, char **) __hidden;
 extern void (*__fini_array_start[])(void) __hidden;
 extern void (*__fini_array_end[])(void) __hidden;
+#ifndef CRT_NO_INIT
 extern void _fini(void) __hidden;
 extern void _init(void) __hidden;
+#endif
 
 extern int _DYNAMIC;
 #pragma weak _DYNAMIC
@@ -90,7 +92,9 @@ finalizer(void)
 		if ((uintptr_t)fn != 0 && (uintptr_t)fn != 1)
 			(fn)();
 	}
+#ifndef CRT_NO_INIT
 	_fini();
+#endif
 }
 #endif
 
@@ -112,7 +116,9 @@ handle_static_init(int argc, char **argv, char **env)
 		if ((uintptr_t)fn != 0 && (uintptr_t)fn != 1)
 			fn(argc, argv, env);
 	}
+#ifndef CRT_NO_INIT
 	_init();
+#endif
 	array_size = __init_array_end - __init_array_start;
 	for (n = 0; n < array_size; n++) {
 		fn = __init_array_start[n];
