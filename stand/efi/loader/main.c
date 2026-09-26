@@ -56,6 +56,7 @@
 #include <Guid/GlobalVariable.h>
 #include <Guid/Mps.h>
 #include <Guid/SmBios.h>
+#include <Guid/HobList.h>
 #include <Protocol/Rng.h>
 #include <Protocol/SimpleNetwork.h>
 #include <Protocol/SimpleTextIn.h>
@@ -96,8 +97,6 @@ struct arch_switch archsw = {	/* MI/MD interface boundary */
 
 // XXX These are from ???? Maybe ACPI which needs to define them?
 // XXX EDK2 doesn't (or didn't as of Feb 2025)
-#define HOB_LIST_TABLE_GUID \
-    { 0x7739f24c, 0x93d7, 0x11d4, {0x9a, 0x3a, 0x0, 0x90, 0x27, 0x3f, 0xc1, 0x4d} }
 #define LZMA_DECOMPRESSION_GUID \
 	{ 0xee4e5898, 0x3914, 0x4259, {0x9d, 0x6e, 0xdc, 0x7b, 0xd7, 0x94, 0x3, 0xcf} }
 #define ARM_MP_CORE_INFO_TABLE_GUID \
@@ -117,7 +116,7 @@ EFI_GUID netid = EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
 EFI_GUID smbios = SMBIOS_TABLE_GUID;
 EFI_GUID smbios3 = SMBIOS3_TABLE_GUID;
 EFI_GUID dxe = DXE_SERVICES_TABLE_GUID;
-EFI_GUID hoblist = HOB_LIST_TABLE_GUID;
+EFI_GUID hoblist = HOB_LIST_GUID;
 EFI_GUID lzmadecomp = LZMA_DECOMPRESSION_GUID;
 EFI_GUID mpcore = ARM_MP_CORE_INFO_TABLE_GUID;
 EFI_GUID esrt = ESRT_TABLE_GUID;
