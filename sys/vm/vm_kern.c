@@ -847,6 +847,9 @@ kva_import(void *unused, vmem_size_t size, int flags, vmem_addr_t *addrp)
 	    ("kva_import: Size %jd is not a multiple of %d",
 	    (intmax_t)size, (int)KVA_QUANTUM));
 	addr = vm_map_min(kernel_map);
+#ifdef KMOD_MAX_ADDRESS
+	addr = MAX(addr, KMOD_MAX_ADDRESS);
+#endif
 	result = vm_map_find(kernel_map, NULL, 0, &addr, size, 0,
 	    VMFS_SUPER_SPACE, VM_PROT_ALL, VM_PROT_ALL, MAP_NOFAULT);
 	if (result != KERN_SUCCESS) {
