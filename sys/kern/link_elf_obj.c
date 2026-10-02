@@ -1066,6 +1066,17 @@ link_elf_load_file(linker_class_t cls, const char *filename,
 	vm_object_color(ef->object, 0);
 #endif
 
+/*
+ * if platform defines a reserved module KVA window
+ * (KMOD_MIN_ADDRESS, KMOD_MAX_ADDRESS), restrict
+ * module mappings to it.
+ */
+#ifdef	KMOD_MAX_ADDRESS
+	mapbase = KMOD_MIN_ADDRESS;
+	error = vm_map_find(kernel_map, ef->object, 0, &mapbase,
+	    round_page(mapsize), KMOD_MAX_ADDRESS,
+	    VMFS_OPTIMAL_SPACE, VM_PROT_ALL, VM_PROT_ALL, 0);
+#else
 	/*
 	 * In order to satisfy amd64's architectural requirements on the
 	 * location of code and data in the kernel's address space, request a
@@ -1081,6 +1092,7 @@ link_elf_load_file(linker_class_t cls, const char *filename,
 	error = vm_map_find(kernel_map, ef->object, 0, &mapbase,
 	    round_page(mapsize), 0, VMFS_OPTIMAL_SPACE, VM_PROT_ALL,
 	    VM_PROT_ALL, 0);
+#endif
 	if (error != KERN_SUCCESS) {
 		vm_object_deallocate(ef->object);
 		ef->object = NULL;
