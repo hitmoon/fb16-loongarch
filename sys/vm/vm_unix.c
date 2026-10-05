@@ -67,7 +67,7 @@ struct break_args {
 int
 sys_break(struct thread *td, struct break_args *uap)
 {
-#if !defined(__aarch64__) && !defined(__riscv)
+#if !defined(__aarch64__) && !defined(__loongarch__) && !defined(__riscv)
 	uintptr_t addr;
 	int error;
 
@@ -76,9 +76,9 @@ sys_break(struct thread *td, struct break_args *uap)
 	if (error == 0)
 		td->td_retval[0] = addr;
 	return (error);
-#else /* defined(__aarch64__) || defined(__riscv) */
+#else /* defined(__aarch64__) || defined(__loongarch__) || defined(__riscv) */
 	return (ENOSYS);
-#endif /* defined(__aarch64__) || defined(__riscv) */
+#endif /* defined(__aarch64__) || defined(__loongarch__) || defined(__riscv) */
 }
 
 int
