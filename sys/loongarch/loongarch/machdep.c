@@ -1,7 +1,9 @@
-/*-
+/*
  * Copyright (c) 2014 Andrew Turner
  * Copyright (c) 2015-2017 Ruslan Bukin <br@bsdpad.com>
  * All rights reserved.
+ *
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -210,8 +212,6 @@ cpu_idle(int busy)
 void
 cpu_flush_dcache(void *ptr, size_t len)
 {
-
-	/* TBD */
 }
 
 /* Get current clock frequency for the given CPU ID. */
