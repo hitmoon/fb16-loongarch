@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * Copyright (c) 2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  *
  * This file contains LoongArch IPI/mailbox hardware access primitives
  * and legacy helpers needed during the transition to the full INTRNG
@@ -110,16 +110,13 @@ ipi_cpu(int cpu, u_int ipi)
 void
 ipi_selected(cpuset_t cpus, u_int ipi)
 {
-	struct pcpu *pc;
+	int cpu;
 
 	CTR1(KTR_SMP, "ipi_selected: ipi: %x", ipi);
-	STAILQ_FOREACH(pc, &cpuhead, pc_allcpu) {
-		if (CPU_ISSET(pc->pc_cpuid, &cpus)) {
-			CTR3(KTR_SMP, "%s: pc: %p, ipi: %x\n",
-			    __func__, pc, ipi);
-			atomic_set_32(&pc->pc_pending_ipis, ipi);
-			ipi_send(pc, (uint32_t)ipi);
-		}
+	CPU_FOREACH_ISSET(cpu, &cpus) {
+		CTR3(KTR_SMP, "%s: cpu: %d, ipi: %x\n",
+			__func__, cpu, ipi);
+		ipi_send(cpuid_to_pcpu[cpu], (uint32_t)ipi);
 	}
 }
 
