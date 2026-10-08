@@ -848,7 +848,7 @@ cpu_init_fdt(u_int id, phandle_t node, u_int addr_size, pcell_t *reg)
 	 * 0-based cpuid (it indexes cpuid_to_pcpu[]), so it keeps cpuid.
 	 */
 	csr_mail_send(addr, (u_int)reg_data, 0);
-	ipi_cpu(cpuid, 2);
+	ipi_cpu(cpuid, IPI_WAKEUP);
 
 	atomic_store_32(&__loongarch_boot_ap[(u_int)reg_data], 1);
 
@@ -905,7 +905,7 @@ cpu_init_acpi(u_int coreid)
 	addr = pmap_extract(pmap_kernel(), (vm_offset_t)mpentry);
 	csr_mail_send(0, coreid, 0);
 	csr_mail_send(addr, coreid, 0);
-	ipi_write_action(coreid, 1);
+	ipi_write_action(coreid, IPI_WAKEUP);
 
 	atomic_store_32(&__loongarch_boot_ap[coreid], 1);
 
