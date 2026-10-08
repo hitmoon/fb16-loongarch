@@ -56,6 +56,11 @@
 #include "pic_if.h"
 #include "eioic.h"
 
+/*
+ * Official Loongson 7A1000 manual:
+ * https://loongson.github.io/LoongArch-Documentation/Loongson-7A1000-usermanual-EN.html#description-of-interrupt-related-registers
+*/
+
 #define	PCH_PIC_MASK		0x20
 #define	PCH_PIC_HTMSI_EN	0x40
 #define	PCH_PIC_EDGE		0x60
@@ -65,6 +70,11 @@
 #define	PCH_INT_ROUTE(i)	(0x100 + (i))
 #define	PCH_INT_HTVEC(i)	(0x200 + (i))
 #define	PCH_PIC_POL		0x3e0
+
+#define	PCH_PIC_INT_ID			0x00
+#define	PCH_PIC_INT_NUM			0x04
+#define	PCH_PIC_INT_NUM_SHIFT		16	/* bit [23:16] */
+#define	PCH_PIC_INT_NUM_MASK		0xff
 
 #define	PIC_COUNT_PER_REG	32
 #define	PIC_COUNT		64
@@ -312,8 +322,12 @@ pch_pic_attach(device_t dev)
 		return (ENXIO);
 	}
 
-	/* Determine number of interrupt inputs from hardware version */
-	sc->vec_count = ((pch_pic_read(sc, 4) >> 16) & 0xff) + 1;
+	/* LS7A1000 manual §5.2
+	 * Determine number of interrupt inputs from the Interrupt controller
+	 * identification register 2, actual number of interrupts: [23:16] + 1
+	 */
+	sc->vec_count = ((pch_pic_read(sc, PCH_PIC_INT_NUM) >> PCH_PIC_INT_NUM_SHIFT) &
+				PCH_PIC_INT_NUM_MASK) + 1;
 	if (sc->vec_count == 0 || sc->vec_count > PIC_COUNT)
 		sc->vec_count = PIC_COUNT;
 
