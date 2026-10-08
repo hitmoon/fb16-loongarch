@@ -18,6 +18,8 @@
  * Copyright (c) 2015-2018 Ruslan Bukin <br@bsdpad.com>
  * All rights reserved.
  *
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
+ *
  * This code is derived from software contributed to Berkeley by
  * the Systems Programming Group of the University of Utah Computer
  * Science Department and William Jolitz of UUNET Technologies Inc.
@@ -331,6 +333,7 @@ static int	pmap_enter_l2(pmap_t pmap, vm_offset_t va, pd_entry_t new_l2,
 		    u_int flags, vm_page_t m, struct rwlock **lockp);
 static vm_page_t pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va,
     vm_page_t m, vm_prot_t prot, vm_page_t mpte, struct rwlock **lockp);
+static inline pt_entry_t pmap_memattr_bits(vm_memattr_t mode);
 static int pmap_remove_l3(pmap_t pmap, pt_entry_t *l3, vm_offset_t sva,
     pd_entry_t ptepde, struct spglist *free, struct rwlock **lockp,
     bool invalidate);
@@ -3557,7 +3560,8 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 	pa = VM_PAGE_TO_PHYS(m);
 	pn = pa >> PAGE_PFN_SHIFT;
 
-	new_l3 = PTE_V | PTE_P | PTE_CC | PTE_NX | PTE_K;
+	new_l3 = PTE_V | PTE_P | pmap_memattr_bits(m->md.pv_memattr) |
+	    PTE_NX | PTE_K;
 	if (prot & VM_PROT_EXECUTE)
 		new_l3 &= ~PTE_NX;
 	if (flags & VM_PROT_WRITE)
@@ -3825,7 +3829,7 @@ pmap_enter_2mpage(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 
 	pn = VM_PAGE_TO_PHYS(m) >> PAGE_PFN_SHIFT;
 	new_l2 = (pd_entry_t)((pn << L3_SHIFT) |
-	    PTE_V | PTE_CC | PTE_P | PTE_NX);
+	    PTE_V | PTE_P | pmap_memattr_bits(m->md.pv_memattr) | PTE_NX);
 	if ((m->oflags & VPO_UNMANAGED) == 0)
 		new_l2 |= PTE_SW_MANAGED;
 	if ((prot & VM_PROT_EXECUTE) != 0)
@@ -4186,7 +4190,7 @@ pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va, vm_page_t m,
 	pmap_resident_count_inc(pmap, 1);
 
 	newl3 = ((VM_PAGE_TO_PHYS(m) / PAGE_SIZE) << L3_SHIFT) |
-	    PTE_V | PTE_CC | PTE_P | PTE_NX;
+	    PTE_V | PTE_P | pmap_memattr_bits(m->md.pv_memattr) | PTE_NX;
 	if ((prot & VM_PROT_EXECUTE) != 0)
 		newl3 &= ~PTE_NX;
 	if ((m->oflags & VPO_UNMANAGED) == 0)
