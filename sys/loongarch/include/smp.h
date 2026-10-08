@@ -37,6 +37,9 @@
 #define	IPI_HARDCLOCK	(1 << 5)
 #define	IPI_TLB		(1 << 6)
 
+/* IPI used to wakeup AP, alias to IPI_AST */
+#define	IPI_WAKEUP	IPI_AST
+
 #define	INTR_IPI_COUNT	1
 
 void ipi_all_but_self(u_int ipi);
