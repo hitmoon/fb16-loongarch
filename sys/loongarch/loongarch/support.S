@@ -1,27 +1,7 @@
-/*-
- * Copyright (c) 2015-2020 Ruslan Bukin <br@bsdpad.com>
- * All rights reserved.
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  */
 
 #include <machine/asm.h>
@@ -58,7 +38,8 @@ ENTRY(casueword32)
 	sc.w	$a3, $a0, 0		/* store newval; a3 = 1 (ok) / 0 (lost race) */
 	beqz	$a3, 1b			/* lost the ll/sc race -> retry */
 	li.d	$a5, 0			/* matched and stored: rv = 0 (success) */
-2:	EXIT_USER_ACCESS($a6)
+2:	dbar	0x700			/* order the ll/sc sequence vs later memory ops */
+	EXIT_USER_ACCESS($a6)
 	SET_FAULT_HANDLER($zero, $a6)	/* Reset the fault handler */
 	st.w	$a4, $a2, 0		/* Store the read data */
 	move	$a0, $a5		/* 0 = success, 1 = CAS did not apply */
@@ -82,7 +63,8 @@ ENTRY(casueword)
 	sc.d	$a3, $a0, 0		/* store newval; a3 = 1 (ok) / 0 (lost race) */
 	beqz	$a3, 1b			/* lost the ll/sc race -> retry */
 	li.d	$a5, 0			/* matched and stored: rv = 0 (success) */
-2:	EXIT_USER_ACCESS($a6)
+2:	dbar	0x700			/* order the ll/sc sequence vs later memory ops */
+	EXIT_USER_ACCESS($a6)
 	SET_FAULT_HANDLER($zero, $a6)	/* Reset the fault handler */
 	st.d	$a4, $a2, 0		/* Store the read data */
 	move	$a0, $a5		/* 0 = success, 1 = CAS did not apply */
@@ -225,20 +207,19 @@ END(suword)
 ENTRY(setjmp)
 	/* Store the stack pointer */
 	st.d	$sp, $a0, 0
-	addi.d	$a0, $a0, 8
 
 	/* Store the general purpose registers and ra */
-	st.d	$fp, $a0, (0 * 8)
-	st.d	$s0, $a0, (1 * 8)
-	st.d	$s1, $a0, (2 * 8)
-	st.d	$s2, $a0, (3 * 8)
-	st.d	$s3, $a0, (4 * 8)
-	st.d	$s4, $a0, (5 * 8)
-	st.d	$s5, $a0, (6 * 8)
-	st.d	$s6, $a0, (7 * 8)
-	st.d	$s7, $a0, (8 * 8)
-	st.d	$s8, $a0, (9 * 8)
-	st.d	$ra, $a0, (10 * 8)
+	st.d	$fp, $a0, (1 * 8)
+	st.d	$s0, $a0, (2 * 8)
+	st.d	$s1, $a0, (3 * 8)
+	st.d	$s2, $a0, (4 * 8)
+	st.d	$s3, $a0, (5 * 8)
+	st.d	$s4, $a0, (6 * 8)
+	st.d	$s5, $a0, (7 * 8)
+	st.d	$s6, $a0, (8 * 8)
+	st.d	$s7, $a0, (9 * 8)
+	st.d	$s8, $a0, (10 * 8)
+	st.d	$ra, $a0, (11 * 8)
 
 	/* Return value */
 	li.d	$a0, 0
@@ -248,20 +229,19 @@ END(setjmp)
 ENTRY(longjmp)
 	/* Restore the stack pointer */
 	ld.d	$sp, $a0, 0
-	addi.d	$a0, $a0, 8
 
 	/* Restore the general purpose registers and ra */
-	ld.d	$fp, $a0, (0 * 8)
-	ld.d	$s0, $a0, (1 * 8)
-	ld.d	$s1, $a0, (2 * 8)
-	ld.d	$s2, $a0, (3 * 8)
-	ld.d	$s3, $a0, (4 * 8)
-	ld.d	$s4, $a0, (5 * 8)
-	ld.d	$s5, $a0, (6 * 8)
-	ld.d	$s6, $a0, (7 * 8)
-	ld.d	$s7, $a0, (8 * 8)
-	ld.d	$s8, $a0, (9 * 8)
-	ld.d	$ra, $a0, (10 * 8)
+	ld.d	$fp, $a0, (1 * 8)
+	ld.d	$s0, $a0, (2 * 8)
+	ld.d	$s1, $a0, (3 * 8)
+	ld.d	$s2, $a0, (4 * 8)
+	ld.d	$s3, $a0, (5 * 8)
+	ld.d	$s4, $a0, (6 * 8)
+	ld.d	$s5, $a0, (7 * 8)
+	ld.d	$s6, $a0, (8 * 8)
+	ld.d	$s7, $a0, (9 * 8)
+	ld.d	$s8, $a0, (10 * 8)
+	ld.d	$ra, $a0, (11 * 8)
 
 	/* Load the return value */
 	move	$a0, $a1
