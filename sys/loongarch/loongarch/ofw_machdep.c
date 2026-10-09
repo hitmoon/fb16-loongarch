@@ -24,10 +24,7 @@
  * SUCH DAMAGE.
  */
 
-#include <sys/cdefs.h>
 #include <sys/param.h>
-#include <sys/bus.h>
-
 #include <machine/bus.h>
 
 #include <dev/ofw/openfirm.h>

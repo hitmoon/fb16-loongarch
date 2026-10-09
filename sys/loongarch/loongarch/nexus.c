@@ -1,31 +1,7 @@
-/*-
- * Copyright 1998 Massachusetts Institute of Technology
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
  *
- * Permission to use, copy, modify, and distribute this software and
- * its documentation for any purpose and without fee is hereby
- * granted, provided that both the above copyright notice and this
- * permission notice appear in all copies, that both the above
- * copyright notice and this permission notice appear in all
- * supporting documentation, and that the name of M.I.T. not be used
- * in advertising or publicity pertaining to distribution of the
- * software without specific, written prior permission.  M.I.T. makes
- * no representations about the suitability of this software for any
- * purpose.  It is provided "as is" without express or implied
- * warranty.
- *
- * THIS SOFTWARE IS PROVIDED BY M.I.T. ``AS IS''.  M.I.T. DISCLAIMS
- * ALL EXPRESS OR IMPLIED WARRANTIES WITH REGARD TO THIS SOFTWARE,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE. IN NO EVENT
- * SHALL M.I.T. BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
- * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
- * USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
- * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
- * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
- * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  */
 
 /*
@@ -35,6 +11,7 @@
  * common to all of them.
  */
 #include "opt_platform.h"
+#include "opt_acpi.h"
 
 #include <sys/cdefs.h>
 #include <sys/param.h>
@@ -63,7 +40,6 @@
 #include "ofw_bus_if.h"
 #endif
 
-#include "opt_acpi.h"
 #ifdef DEV_ACPI
 #include <contrib/dev/acpica/include/acpi.h>
 #include <dev/acpica/acpivar.h>
@@ -83,8 +59,16 @@ struct nexus_device {
 static struct rman mem_rman;
 static struct rman irq_rman;
 
+static int		nexus_attach(device_t);
+
+#ifdef FDT
 static device_probe_t		nexus_fdt_probe;
-static device_attach_t		nexus_attach;
+static device_attach_t		nexus_fdt_attach;
+#endif
+#ifdef DEV_ACPI
+static device_probe_t		nexus_acpi_probe;
+static device_attach_t		nexus_acpi_attach;
+#endif
 
 static bus_add_child_t		nexus_add_child;
 static bus_print_child_t	nexus_print_child;
@@ -104,25 +88,16 @@ static bus_teardown_intr_t	nexus_teardown_intr;
 
 static bus_get_bus_tag_t	nexus_get_bus_tag;
 
+#ifdef FDT
 static ofw_bus_map_intr_t	nexus_ofw_map_intr;
+#endif
 #ifdef DEV_ACPI
-static int			nexus_acpi_map_intr(device_t, device_t, u_int,
-				    int, int);
+static acpi_bus_map_intr_t	nexus_acpi_map_intr;
 #endif
 
 static device_method_t nexus_methods[] = {
 	/* Device interface */
-	DEVMETHOD(device_probe,		nexus_fdt_probe),
-	DEVMETHOD(device_attach,	nexus_attach),
 	DEVMETHOD(device_shutdown,	bus_generic_shutdown),
-
-	/* OFW interface */
-	DEVMETHOD(ofw_bus_map_intr,	nexus_ofw_map_intr),
-
-	#ifdef DEV_ACPI
-	/* ACPI bus interface */
-	DEVMETHOD(acpi_bus_map_intr,	nexus_acpi_map_intr),
-	#endif
 
 	/* Bus interface */
 	DEVMETHOD(bus_add_child,	nexus_add_child),
@@ -148,22 +123,11 @@ static device_method_t nexus_methods[] = {
 	DEVMETHOD_END
 };
 
-static driver_t nexus_fdt_driver = {
+static driver_t nexus_driver = {
 	"nexus",
 	nexus_methods,
 	1			/* no softc */
 };
-
-EARLY_DRIVER_MODULE(nexus_fdt, root, nexus_fdt_driver, 0, 0,
-    BUS_PASS_BUS + BUS_PASS_ORDER_FIRST);
-
-static int
-nexus_fdt_probe(device_t dev)
-{
-
-	device_quiet(dev);
-	return (BUS_PROBE_DEFAULT);
-}
 
 static int
 nexus_attach(device_t dev)
@@ -184,26 +148,11 @@ nexus_attach(device_t dev)
 		panic("nexus_attach irq_rman");
 
 	/*
-	 * Add direct children of nexus. Devices will be probed and attached
-	 * through ofwbus0.
-	 *
-	 * On ACPI systems (no FDT) the interrupt controllers have no
-	 * device-tree nodes, so instantiate them directly here: cpuic
-	 * (CPU-local), eioic (Extended I/O), and pch_pic (the platform PIC
-	 * that owns the GSI space and routes device interrupts to the
-	 * EIOINTC).  The timer needs its IRQ_TI ISRC via
-	 * cpuic_setup_cpu_intr().
+	 * Firmware-agnostic direct children.  The timer needs its IRQ_TI
+	 * ISRC via cpuic_setup_cpu_intr().
 	 */
-	if (loongarch_efi_acpi_rsdp() != 0) {
-		nexus_add_child(dev, 0, "cpuic", 0);
-		nexus_add_child(dev, 1, "eioic", 0);
-		nexus_add_child(dev, 2, "pch_pic", 0);
-		nexus_add_child(dev, 3, "pch_msi", 0);
-		nexus_add_child(dev, 4, "acpi", 0);
-	}
 	nexus_add_child(dev, 5, "timer", 0);
 	nexus_add_child(dev, 6, "rcons", 0);
-	nexus_add_child(dev, 7, "ofwbus", 0);
 
 	bus_identify_children(dev);
 	bus_attach_children(dev);
@@ -477,7 +426,115 @@ nexus_unmap_resource(device_t bus, device_t child, struct resource *r,
 	}
 }
 
+#ifdef FDT
+static device_method_t nexus_fdt_methods[] = {
+	/* Device interface */
+	DEVMETHOD(device_probe,		nexus_fdt_probe),
+	DEVMETHOD(device_attach,	nexus_fdt_attach),
+
+	/* OFW interface */
+	DEVMETHOD(ofw_bus_map_intr,	nexus_ofw_map_intr),
+
+	DEVMETHOD_END
+};
+
+#define nexus_baseclasses nexus_fdt_baseclasses
+DEFINE_CLASS_1(nexus, nexus_fdt_driver, nexus_fdt_methods, 1, nexus_driver);
+#undef nexus_baseclasses
+
+EARLY_DRIVER_MODULE(nexus_fdt, root, nexus_fdt_driver, 0, 0,
+    BUS_PASS_BUS + BUS_PASS_ORDER_FIRST);
+
+static int
+nexus_fdt_probe(device_t dev)
+{
+
+	if (loongarch_efi_acpi_rsdp() != 0)
+		return (ENXIO);
+
+	device_quiet(dev);
+	return (BUS_PROBE_DEFAULT);
+}
+
+static int
+nexus_fdt_attach(device_t dev)
+{
+
+	/* Devices will be probed and attached through ofwbus0. */
+	nexus_add_child(dev, 10, "ofwbus", 0);
+	return (nexus_attach(dev));
+}
+
+static int
+nexus_ofw_map_intr(device_t dev, device_t child, phandle_t iparent, int icells,
+    pcell_t *intr)
+{
+	struct intr_map_data_fdt *fdt_data;
+	size_t len;
+	u_int irq;
+
+	len = sizeof(*fdt_data) + icells * sizeof(pcell_t);
+	fdt_data = (struct intr_map_data_fdt *)intr_alloc_map_data(
+	    INTR_MAP_DATA_FDT, len, M_WAITOK | M_ZERO);
+	fdt_data->iparent = iparent;
+	fdt_data->ncells = icells;
+	memcpy(fdt_data->cells, intr, icells * sizeof(pcell_t));
+	irq = intr_map_irq(NULL, iparent, (struct intr_map_data *)fdt_data);
+
+	return (irq);
+}
+#endif
+
 #ifdef DEV_ACPI
+static device_method_t nexus_acpi_methods[] = {
+	/* Device interface */
+	DEVMETHOD(device_probe,		nexus_acpi_probe),
+	DEVMETHOD(device_attach,	nexus_acpi_attach),
+
+	/* ACPI bus interface */
+	DEVMETHOD(acpi_bus_map_intr,	nexus_acpi_map_intr),
+
+	DEVMETHOD_END
+};
+
+#define nexus_baseclasses nexus_acpi_baseclasses
+DEFINE_CLASS_1(nexus, nexus_acpi_driver, nexus_acpi_methods, 1,
+    nexus_driver);
+#undef nexus_baseclasses
+
+EARLY_DRIVER_MODULE(nexus_acpi, root, nexus_acpi_driver, 0, 0,
+    BUS_PASS_BUS + BUS_PASS_ORDER_FIRST);
+
+static int
+nexus_acpi_probe(device_t dev)
+{
+
+	if (loongarch_efi_acpi_rsdp() == 0)
+		return (ENXIO);
+
+	device_quiet(dev);
+	return (BUS_PROBE_DEFAULT);
+}
+
+static int
+nexus_acpi_attach(device_t dev)
+{
+
+	/*
+	 * On ACPI systems (no FDT) the interrupt controllers have no
+	 * device-tree nodes, so instantiate them directly here: cpuic
+	 * (CPU-local), eioic (Extended I/O), and pch_pic (the platform PIC
+	 * that owns the GSI space and routes device interrupts to the
+	 * EIOINTC).
+	 */
+	nexus_add_child(dev, 0, "cpuic", 0);
+	nexus_add_child(dev, 1, "eioic", 0);
+	nexus_add_child(dev, 2, "pch_pic", 0);
+	nexus_add_child(dev, 3, "pch_msi", 0);
+	nexus_add_child(dev, 4, "acpi", 0);
+	return (nexus_attach(dev));
+}
+
 /*
  * ACPI interrupt mapping.  Each device GSI (global system interrupt) from
  * ACPI _CRS/_PRT is wrapped in an intr_map_data_acpi and recorded in the
@@ -501,22 +558,3 @@ nexus_acpi_map_intr(device_t bus, device_t dev, u_int irq, int trig, int pol)
 	    (struct intr_map_data *)acpi_data));
 }
 #endif
-
-static int
-nexus_ofw_map_intr(device_t dev, device_t child, phandle_t iparent, int icells,
-    pcell_t *intr)
-{
-	struct intr_map_data_fdt *fdt_data;
-	size_t len;
-	u_int irq;
-
-	len = sizeof(*fdt_data) + icells * sizeof(pcell_t);
-	fdt_data = (struct intr_map_data_fdt *)intr_alloc_map_data(
-	    INTR_MAP_DATA_FDT, len, M_WAITOK | M_ZERO);
-	fdt_data->iparent = iparent;
-	fdt_data->ncells = icells;
-	memcpy(fdt_data->cells, intr, icells * sizeof(pcell_t));
-	irq = intr_map_irq(NULL, iparent, (struct intr_map_data *)fdt_data);
-
-	return (irq);
-}
