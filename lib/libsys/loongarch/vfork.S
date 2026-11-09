@@ -1,5 +1,6 @@
 /*-
  * Copyright (c) 2015 Ruslan Bukin <br@bsdpad.com>
+ * Copyright (c) 2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -39,6 +40,6 @@ ENTRY(__sys_vfork)
 	move	$ra, $a2
 
 	ret
-1:	la.local	$t1, cerror
+1:	la.pcrel	$t1, cerror
 	jr	$t1
 END(__sys_vfork)
