@@ -334,7 +334,7 @@ init_secondary(uint32_t cpuid)
 	/* Initialize curthread */
 	KASSERT(PCPU_GET(idlethread) != NULL, ("no idle thread"));
 	pcpup->pc_curthread = pcpup->pc_idlethread;
-	schedinit_ap();
+	sched_init_ap();
 
 	/*
 	 * Enable IOCSR IPI delivery; ECFG unmasking of the IRQ_IPI line is
