@@ -183,11 +183,13 @@ __feraiseexcept_int(int __excepts)
 	/*
 	 * Execute a trivial FP instruction so the hardware evaluates Cause vs
 	 * Enable and traps if any enabled Cause bit is set.  movgr2fcsr alone
-	 * does not trigger FPE — only FP instructions do.  0.0+0.0=0.0 is
-	 * exact and sets no new Cause bits, so it won't spuriously trap
-	 * for INEXACT.
+	 * does not trigger FPE — only FP instructions do.  $f0 is caller-saved
+	 * residue, so zero it first: 0.0+0.0=0.0 is exact and sets no new
+	 * Cause bits, so it won't spuriously trap for, or pollute the flags
+	 * of, other exceptions.
 	 */
-	__asm __volatile("fadd.d $f0,$f0,$f0" : : : "$f0");
+	__asm __volatile("movgr2fr.d $f0, $zero\n\tfadd.d $f0,$f0,$f0"
+	    : : : "$f0");
 
 	return (0);
 }
