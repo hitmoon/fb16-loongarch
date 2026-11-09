@@ -1,5 +1,6 @@
 /*-
  * Copyright (c) 2021 Jessica Clarke
+ * Copyright (c) 2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -32,7 +33,7 @@
 
 #include "libc_private.h"
 
-static inline u_long
+static inline uint64_t
 loongarch_rdtime(void)
 {
 	u_long val;
