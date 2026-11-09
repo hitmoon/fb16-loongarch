@@ -78,6 +78,7 @@ options		FDT
 
 # pseudo devices
 device		clk
+device		gpio		# clk_fixed(4) needs gpio_if.h
 device		hwreset
 device		syscon
 #device		syscon_power	# disabled: crashes during panic due to TLB invalidation race
