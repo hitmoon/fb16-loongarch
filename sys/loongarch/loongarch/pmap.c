@@ -550,6 +550,9 @@ pagezero(void *p)
 #define	L2PTE_TO_PHYS(l2) \
     ((((l2) & ~PTE_HI_MASK) >> L2_SHIFT) << L2_SHIFT)
 
+#define	L1PTE_TO_PHYS(l1) \
+    ((((l1) & ~PTE_HI_MASK) >> L1_SHIFT) << L1_SHIFT)
+
 #define PTE_TO_VM_PAGE(pte)	PHYS_TO_VM_PAGE(PTE_TO_PHYS(pte))
 
 #ifdef INVARIANTS
@@ -2622,11 +2625,11 @@ pmap_remove_l2(pmap_t pmap, pt_entry_t *l2, vm_offset_t sva,
 	pmap_resident_count_dec(pmap, L2_SIZE / PAGE_SIZE);
 
 	if ((oldl2 & PTE_SW_MANAGED) != 0) {
-		CHANGE_PV_LIST_LOCK_TO_PHYS(lockp, PTE_TO_PHYS(oldl2));
-		pvh = pa_to_pvh(PTE_TO_PHYS(oldl2));
+		CHANGE_PV_LIST_LOCK_TO_PHYS(lockp, L2PTE_TO_PHYS(oldl2));
+		pvh = pa_to_pvh(L2PTE_TO_PHYS(oldl2));
 		pmap_pvh_free(pvh, pmap, sva);
 		eva = sva + L2_SIZE;
-		for (va = sva, m = PTE_TO_VM_PAGE(oldl2);
+		for (va = sva, m = PHYS_TO_VM_PAGE(L2PTE_TO_PHYS(oldl2));
 		    va < eva; va += PAGE_SIZE, m++) {
 			if ((oldl2 & PTE_D) != 0)
 				vm_page_dirty(m);
@@ -2971,7 +2974,7 @@ retryl2:
 				if ((prot & VM_PROT_WRITE) == 0 &&
 				    (l2e & (PTE_SW_MANAGED | PTE_D)) ==
 				    (PTE_SW_MANAGED | PTE_D)) {
-					pa = PTE_TO_PHYS(l2e);
+					pa = L2PTE_TO_PHYS(l2e);
 					m = PHYS_TO_VM_PAGE(pa);
 					for (mt = m; mt < &m[Ln_ENTRIES]; mt++)
 						vm_page_dirty(mt);
@@ -3379,7 +3382,7 @@ pmap_demote_l2_locked(pmap_t pmap, pd_entry_t *l2, vm_offset_t va,
 	 * Demote the PV entry.
 	 */
 	if ((oldl2 & PTE_SW_MANAGED) != 0)
-		pmap_pv_demote_l2(pmap, va, PTE_TO_PHYS(oldl2), lockp);
+		pmap_pv_demote_l2(pmap, va, L2PTE_TO_PHYS(oldl2), lockp);
 
 	atomic_add_long(&pmap_l2_demotions, 1);
 	CTR2(KTR_PMAP, "pmap_demote_l2_locked: success for va %#lx in pmap %p",
@@ -5243,7 +5246,7 @@ restart:
 			 * Write protect the mapping to a single page so that
 			 * a subsequent write access may repromote.
 			 */
-			va += VM_PAGE_TO_PHYS(m) - PTE_TO_PHYS(oldl2);
+			va += VM_PAGE_TO_PHYS(m) - L2PTE_TO_PHYS(oldl2);
 			l3 = pmap_l2_to_l3(l2, va);
 			pmap_clear_bits(l3, PTE_D | PTE_W);
 			vm_page_dirty(m);
@@ -5483,7 +5486,7 @@ pmap_change_attr_locked(void *addr, vm_size_t size, int mode)
 			tmpva += L1_SIZE;
 
 			/* Update the corresponding DMAP entry. */
-			phys = PTE_TO_PHYS(l1e);
+			phys = L1PTE_TO_PHYS(l1e);
 			if (!VIRT_IN_DMAP(tmpva) && PHYS_IN_DMAP(phys)) {
 				error = pmap_change_attr_locked(
 				    (void *)PHYS_TO_DMAP(phys), L1_SIZE, mode);
@@ -5507,7 +5510,7 @@ pmap_change_attr_locked(void *addr, vm_size_t size, int mode)
 			tmpva += L2_SIZE;
 
 			/* Update the corresponding DMAP entry. */
-			phys = PTE_TO_PHYS(l2e);
+			phys = L2PTE_TO_PHYS(l2e);
 			if (!VIRT_IN_DMAP(tmpva) && PHYS_IN_DMAP(phys)) {
 				error = pmap_change_attr_locked(
 				    (void *)PHYS_TO_DMAP(phys), L2_SIZE, mode);
@@ -5576,7 +5579,7 @@ pmap_mincore(pmap_t pmap, vm_offset_t addr, vm_paddr_t *pap)
 	if (l2 != NULL && pmap_pmd_valid(l2)) {
 		tpte = pmap_pmd_entry(l2);
 		if (tpte & PTE_HUGE) {
-			pa = PTE_TO_PHYS(tpte) | (addr & L2_OFFSET);
+			pa = L2PTE_TO_PHYS(tpte) | (addr & L2_OFFSET);
 			val = MINCORE_INCORE | MINCORE_PSIND(1);
 		} else {
 			l3 = pmap_l2_to_l3(l2, addr);
