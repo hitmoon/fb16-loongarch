@@ -1166,8 +1166,14 @@ pmap_extract(pmap_t pmap, vm_offset_t va)
 		l2 = pmap_pmd_entry(l2p);
 		if (!(l2 & PTE_HUGE)) {
 			l3p = pmap_l2_to_l3(l2p, va);
-			pa = PTE_TO_PHYS(pmap_pte_entry(l3p));
-			pa |= (va & L3_OFFSET);
+			/*
+			 * The slot may have been cleared by a concurrent
+			 * munmap; only a present PTE has a physical address.
+			 */
+			if (pmap_pte_valid(l3p)) {
+				pa = PTE_TO_PHYS(pmap_pte_entry(l3p));
+				pa |= (va & L3_OFFSET);
+			}
 		} else {
 			/* L2 is a superpage mapping. */
 			pa = L2PTE_TO_PHYS(l2);
