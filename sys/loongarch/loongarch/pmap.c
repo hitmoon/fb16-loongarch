@@ -3306,7 +3306,8 @@ pmap_demote_l2_locked(pmap_t pmap, pd_entry_t *l2, vm_offset_t va,
 			SLIST_INIT(&free);
 			pmap_remove_l2(pmap, l2, va & ~L2_OFFSET,
 			    pmap_pud_entry(pmap_l1(pmap, va)), &free, lockp);
-			vm_page_free_pages_toq(&free, true);
+			/* Producers already dropped the wire refs; do not double-subtract. */
+			vm_page_free_pages_toq(&free, false);
 			CTR2(KTR_PMAP, "pmap_demote_l2_locked: "
 			    "failure for va %#lx in pmap %p", va, pmap);
 			return (false);
@@ -3811,7 +3812,8 @@ pmap_abort_ptp(pmap_t pmap, vm_offset_t va, vm_page_t l2pg)
 		 * Invalidate those entries.
 		 */
 		pmap_invalidate_page(pmap, va);
-		vm_page_free_pages_toq(&free, true);
+		/* Producers already dropped the wire refs; do not double-subtract. */
+		vm_page_free_pages_toq(&free, false);
 	}
 }
 
@@ -3930,7 +3932,8 @@ pmap_enter_l2(pmap_t pmap, vm_offset_t va, pd_entry_t new_l2, u_int flags,
 				    lockp, true) != 0)
 					break;
 			}
-		vm_page_free_pages_toq(&free, true);
+		/* Producers already dropped the wire refs; do not double-subtract. */
+		vm_page_free_pages_toq(&free, false);
 		if (va >= VM_MAXUSER_ADDRESS) {
 			/*
 			 * Both pmap_remove_l2() and pmap_remove_l3() will
