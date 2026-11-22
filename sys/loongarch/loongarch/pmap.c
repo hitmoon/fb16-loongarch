@@ -3932,10 +3932,22 @@ pmap_enter_l2(pmap_t pmap, vm_offset_t va, pd_entry_t new_l2, u_int flags,
 			/*
 			 * Both pmap_remove_l2() and pmap_remove_l3() will
 			 * leave the kernel page table page zero filled.
+			 *
+			 * pmap_remove_l2() leaves the slot set to the invalid
+			 * sentinel unless pmap_remove_kernel_l2() had a tracked
+			 * L3 page to restore.  Only a table pointer may be
+			 * inserted into pm_root: the sentinel page is the walker
+			 * guard page shared by every empty directory slot, not a
+			 * page table page.
 			 */
-			mt = PTE_TO_VM_PAGE(pmap_pmd_entry(l2));
-			if (pmap_insert_pt_page(pmap, mt, false, false))
-				panic("pmap_enter_l2: trie insert failed");
+			if (pmap_pmd_valid(l2)) {
+				mt = PTE_TO_VM_PAGE(pmap_pmd_entry(l2));
+				KASSERT(vm_page_wired(mt),
+				    ("pmap_enter_l2: L2 slot %#lx is not a wired "
+				    "page table page", pmap_pmd_entry(l2)));
+				if (pmap_insert_pt_page(pmap, mt, false, false))
+					panic("pmap_enter_l2: trie insert failed");
+			}
 		} else
 			KASSERT(!pmap_pmd_valid(l2),
 			    ("pmap_enter_l2: non-zero L2 entry %p", l2));
