@@ -3052,78 +3052,137 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 	pt_entry_t elo0, elo1;
 	uint64_t ehi, idx, ps;
 	register_t flags;
+	bool huge, miss;
 
 	if (pmap != kernel_pmap && pmap != PCPU_GET(curpmap))
 		goto out;
 
 	/*
-	 * Walk to the faulting leaf and validate IT -- not its even partner. An
-	 * odd-page fault frequently has the even partner unmapped; validating
-	 * the partner would make us return without installing anything while
-	 * pmap_fault() reports the fault resolved, so the access re-faults
-	 * forever (observed as a hang at init).  After validating the faulting
-	 * leaf, step back to the even partner so tlbfill installs the correct
-	 * even/odd pair (the partner slot may legitimately be invalid).
+	 * Walk to the faulting leaf and validate IT.
+	 *
+	 * For a 4KB mapping, an odd-page fault frequently has the even partner
+	 * unmapped; validating the partner would make us return without
+	 * installing anything while pmap_fault() reports the fault resolved,
+	 * so the access re-faults forever (observed as a hang at init).  After
+	 * validating the faulting leaf, step back to the even 4KB PTE so the
+	 * fill installs the correct even/odd pair (the partner slot may
+	 * legitimately be invalid).
+	 *
+	 * For a huge mapping, install the architected half-size entry: a huge
+	 * PTE describes a page twice the TLB entry size, so ELO0 is the
+	 * converted huge PTE and ELO1 is ELO0 plus half the huge page.
 	 */
+	huge = false;
 	leaf = pmap_l1(pmap, va);
-	if (leaf != NULL && pmap_pud_valid(leaf) &&
-	    (pmap_pud_entry(leaf) & PTE_HUGE) != 0) {
-		ps = 30;
-		if ((va & (1UL << 30)) != 0)
-			leaf--;
+	if (leaf != NULL && (elo0 = pmap_load(leaf)) != invalid_pud_table &&
+	    (elo0 & PTE_HUGE) != 0) {
+		huge = true;
+		ps = L1_SHIFT - 1;
+		elo0 &= ~PTE_HUGE;
+		if ((elo0 & PTE_HUGE_G) != 0) {
+			elo0 &= ~PTE_HUGE_G;
+			elo0 |= PTE_G;
+		}
+		elo1 = elo0 + (1UL << ps);
+		KASSERT((elo0 & (L1_SIZE - PAGE_SIZE)) == 0,
+		    ("%s: unaligned 1GB PTE %#lx", __func__,
+		    (unsigned long)elo0));
 	} else {
 		leaf = pmap_l2(pmap, va);
-		if (leaf == NULL || !pmap_pmd_valid(leaf))
+		if (leaf == NULL || (elo0 = pmap_load(leaf)) == invalid_pmd_table)
 			goto out;
-		if ((pmap_pmd_entry(leaf) & PTE_HUGE) != 0) {
-			ps = 21;
-			if ((va & (1UL << 21)) != 0)
-				leaf--;
+		if ((elo0 & PTE_HUGE) != 0) {
+			huge = true;
+			ps = L2_SHIFT - 1;
+			elo0 &= ~PTE_HUGE;
+			if ((elo0 & PTE_HUGE_G) != 0) {
+				elo0 &= ~PTE_HUGE_G;
+				elo0 |= PTE_G;
+			}
+			elo1 = elo0 + (1UL << ps);
+			KASSERT((elo0 & (L2_SIZE - PAGE_SIZE)) == 0,
+			    ("%s: unaligned 2MB PTE %#lx", __func__,
+			    (unsigned long)elo0));
 		} else {
 			leaf = pmap_l3(pmap, va);
 			if (leaf == NULL || !pmap_pte_valid(leaf))
 				goto out;
-			ps = 12;
+			ps = L3_SHIFT;
 			if ((va & L3_SIZE) != 0)
 				leaf--;
+			elo0 = pmap_load(leaf);
+			elo1 = pmap_load(leaf + 1);
 		}
-	}
-	elo0 = pmap_load(leaf);
-	elo1 = pmap_load(leaf + 1);
-	if (ps > 12) {
-		if ((elo0 & PTE_HUGE_G) == 0)
-			elo0 &= ~PTE_G;
-
-		if ((elo1 & PTE_HUGE_G) == 0)
-			elo1 &= ~PTE_G;
 	}
 
 	flags = intr_disable();
 	ehi = va & ~((2UL << ps) - 1);
 	__asm __volatile("csrwr %0, %1" : "+r"(ehi) :
 	    "i"(LOONGARCH_CSR_TLBEHI));
-	__asm __volatile("tlbsrch");
-	__asm __volatile("csrrd %0, %1" : "=r"(idx) :
-	    "i"(LOONGARCH_CSR_TLBIDX));
-	idx = (idx & ~CSR_TLBIDX_PS) | (ps << CSR_TLBIDX_PS_SHIFT);
-	__asm __volatile("csrwr %0, %1" : "+r"(idx) :
-	    "i"(LOONGARCH_CSR_TLBIDX));
-	__asm __volatile("csrwr %0, %1" : "+r"(elo0) :
-	    "i"(LOONGARCH_CSR_TLBELO0));
-	__asm __volatile("csrwr %0, %1" : "+r"(elo1) :
-	    "i"(LOONGARCH_CSR_TLBELO1));
-	if ((idx & CSR_TLBIDX_EHINV) != 0) {
+	if (huge) {
+		/*
+		 * Drop any existing translation for this huge page and fill
+		 * with TLBFILL, so the entry lands in the MTLB (its page size
+		 * is not STLBPS) and cannot overwrite an indexed STLB slot
+		 * with a different page size.  Clear TLBIDX.NE as well:
+		 * outside a TLB refill exception both TLBFILL and TLBWR
+		 * write V = !NE, so a stale NE left by an earlier TLBSRCH
+		 * miss would make the new entry invalid.
+		 */
+		if (pmap == kernel_pmap)
+			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, pmap_current_asid(),
+			    ehi);
+		else
+			invtlb(INVTLB_ADDR_GFALSE_AND_ASID,
+			    pmap_get_asid(pmap, PCPU_GET(cpuid)), ehi);
+		__asm __volatile("csrrd %0, %1" : "=r"(idx) :
+		    "i"(LOONGARCH_CSR_TLBIDX));
+		idx = (idx & ~(CSR_TLBIDX_PS | CSR_TLBIDX_EHINV)) |
+		    (ps << CSR_TLBIDX_PS_SHIFT);
+		__asm __volatile("csrwr %0, %1" : "+r"(idx) :
+		    "i"(LOONGARCH_CSR_TLBIDX));
+		__asm __volatile("csrwr %0, %1" : "+r"(elo0) :
+		    "i"(LOONGARCH_CSR_TLBELO0));
+		__asm __volatile("csrwr %0, %1" : "+r"(elo1) :
+		    "i"(LOONGARCH_CSR_TLBELO1));
 		__asm __volatile("tlbfill");
-		TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbfill"
+		TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbfill huge"
 		    " va=%#lx ps=%lu ELO0=%#lx ELO1=%#lx\n",
 		    PCPU_GET(cpuid), curproc->p_pid, curproc->p_comm,
 		    va, ps, (unsigned long)elo0, (unsigned long)elo1);
 	} else {
-		__asm __volatile("tlbwr");
-		TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbwr"
-		    " va=%#lx ps=%lu ELO0=%#lx ELO1=%#lx\n",
-		    PCPU_GET(cpuid), curproc->p_pid, curproc->p_comm,
-		    va, ps, (unsigned long)elo0, (unsigned long)elo1);
+		__asm __volatile("tlbsrch");
+		__asm __volatile("csrrd %0, %1" : "=r"(idx) :
+		    "i"(LOONGARCH_CSR_TLBIDX));
+		/*
+		 * TLBSRCH left NE set if it missed.  Outside a TLB refill
+		 * exception both TLBFILL and TLBWR write V = !NE, so
+		 * remember the miss and clear NE before writing TLBIDX.
+		 */
+		miss = (idx & CSR_TLBIDX_EHINV) != 0;
+		idx = (idx & ~(CSR_TLBIDX_PS | CSR_TLBIDX_EHINV)) |
+		    (ps << CSR_TLBIDX_PS_SHIFT);
+		__asm __volatile("csrwr %0, %1" : "+r"(idx) :
+		    "i"(LOONGARCH_CSR_TLBIDX));
+		__asm __volatile("csrwr %0, %1" : "+r"(elo0) :
+		    "i"(LOONGARCH_CSR_TLBELO0));
+		__asm __volatile("csrwr %0, %1" : "+r"(elo1) :
+		    "i"(LOONGARCH_CSR_TLBELO1));
+		if (miss) {
+			__asm __volatile("tlbfill");
+			TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbfill"
+			    " va=%#lx ps=%lu ELO0=%#lx ELO1=%#lx\n",
+			    PCPU_GET(cpuid), curproc->p_pid, curproc->p_comm,
+			    va, ps, (unsigned long)elo0,
+			    (unsigned long)elo1);
+		} else {
+			__asm __volatile("tlbwr");
+			TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbwr"
+			    " va=%#lx ps=%lu ELO0=%#lx ELO1=%#lx\n",
+			    PCPU_GET(cpuid), curproc->p_pid, curproc->p_comm,
+			    va, ps, (unsigned long)elo0,
+			    (unsigned long)elo1);
+		}
 	}
 	intr_restore(flags);
 	return (true);
