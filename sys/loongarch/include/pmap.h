@@ -95,6 +95,8 @@ struct pmap {
 			/* list of mappings in pmap */
 	struct vm_radix		pm_root;
 	uint64_t		asid[MAXCPU];		/* current asid */
+	uint64_t		pm_tlb_gen;		/* bumped on each invalidation */
+	uint64_t		cpu_tlb_gen[MAXCPU];	/* per-CPU flushed gen */
 };
 
 typedef struct pmap *pmap_t;
@@ -207,7 +209,7 @@ asid_version_mask(int cpu)
 {
 	struct pcpu *pc = pcpu_find(cpu);
 
-	return (~pc->pc_asid_mask);
+	return (~(uint64_t)pc->pc_asid_mask);
 }
 
 static inline bool
@@ -234,8 +236,14 @@ pmap_new_asid(pmap_t pmap, int cpu, bool *flush)
 	pc = pcpu_find(cpu);
 	asid = pc->pc_asid_value + 1;
 
-	if ((asid & pc->pc_asid_mask) == 0)
+	if ((asid & pc->pc_asid_mask) == 0) {
 		*flush = true;
+		/*
+		 * Skip ASID 0: pmap->asid[] == 0 is the unallocated
+		 * sentinel for newly initialized pmaps.
+		 */
+		asid++;
+	}
 
 	pc->pc_asid_value = pmap->asid[cpu] = asid;
 }
@@ -245,24 +253,6 @@ pmap_get_asid(pmap_t pmap, int cpu)
 {
 	struct pcpu *pc = pcpu_find(cpu);
 	return (pmap->asid[cpu] & pc->pc_asid_mask);
-}
-
-static inline void
-pmap_update_asid(pmap_t pmap, int cpu)
-{
-	struct pcpu *pc = pcpu_find(cpu);
-	uint32_t asid = csr_read32(LOONGARCH_CSR_ASID) & pc->pc_asid_mask;
-
-	if (asid == pmap_get_asid(pmap, cpu)) {
-		bool need_tlb_flush = false;
-		pmap_new_asid(pmap, cpu, &need_tlb_flush);
-		csr_write32(pmap_get_asid(pmap, cpu), LOONGARCH_CSR_ASID);
-		if (need_tlb_flush)
-			flush_tlb_user();
-	} else {
-		/* mark as invalid */
-		pmap->asid[cpu] = 0;
-	}
 }
 
 #endif	/* _KERNEL */

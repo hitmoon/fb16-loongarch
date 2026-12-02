@@ -132,7 +132,7 @@ typedef	uint64_t	pn_t;		/* page number */
 #define PTE_HI_MASK			0xffff000000000000ULL
 
 #define PTE_PROMOTE (PTE_V | PTE_D | PTE_G | PTE_U | PTE_SW_MANAGED | \
-				PTE_SW_WIRED | PTE_W | PTE_NX)
+				PTE_SW_WIRED | PTE_W | PTE_NX | PTE_MAT_MASK)
 
 #define PPNS						L3_SHIFT
 #define PAGE_PFN_SHIFT	L3_SHIFT
