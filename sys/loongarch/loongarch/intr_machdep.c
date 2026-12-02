@@ -79,7 +79,13 @@ static void
 ipi_send(struct pcpu *pc, int ipi)
 {
 	CTR3(KTR_SMP, "%s: cpu: %d, ipi: %x", __func__, pc->pc_cpuid, ipi);
-	atomic_set_32(&pc->pc_pending_ipis, ipi);
+	/*
+	 * Release semantics ensure prior IPI payload stores (TLB shootdown
+	 * bitmaps/flags, rendezvous state, stop masks) are globally visible
+	 * before ipi_handler() on the target CPU can observe and consume
+	 * pc_pending_ipis.
+	 */
+	atomic_set_rel_32(&pc->pc_pending_ipis, ipi);
 	/*
 	 * Ensure the pending_ipis store is globally visible before the
 	 * IOCSR doorbell write.  Without a fence, the target CPU may

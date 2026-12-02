@@ -110,72 +110,50 @@ static volatile int aps_started;
 static volatile int aps_ready;
 
 /*
- * SMP TLB shootdown state.  Each CPU owns a pool of shootdown descriptors
- * (la_tlb_pool[cpu]) and two linked lists built from them: an SLIST free list
- * (la_tlb_free[cpu]) and a pending list (la_tlb_q[cpu]).  An initiator pops a
- * descriptor, fills it, appends it to its pending list, and IPIs the targets;
- * each target drains every other initiator's pending list.  Because every
- * in-flight shootdown from a CPU has its own descriptor, rapid fire-and-forget
- * shootdowns (IE-off callers such as pmap_qenter/UMA) no longer overwrite one
- * another before the targets process them -- the race that silently dropped
- * invalidations and left stale TLBs on remote CPUs under multi-AP load.
+ * SMP TLB shootdown state: lock-free per-initiator request slots paired with
+ * per-target pending bitmaps and cacheline-isolated ack scoreboards.
  *
- * Per-descriptor cpusets record which targets must flush (targets) and which
- * already have (acked); a descriptor returns to the free list once every
- * target has acked it.  On pool exhaustion the initiator escalates to a full
- * flush (la_tlb_flushall_gen) rather than appending, so no invalidation lost.
+ * IE-on path: inside critical_enter(), the initiator writes its request into
+ * la_tlb_req[self], stores req->gen + mb() before setting its bit in each
+ * target's pending_from bitmap, issues mb() before ipi_selected() so an
+ * in-flight ipi_handler() cannot consume IPI_TLB before observing the bit,
+ * flushes locally if active, and spins on la_tlb_ack[cpu].gen[self] == mygen
+ * followed by atomic_thread_fence_acq().  Because the slot is never reused
+ * before all targets ack, targets read la_tlb_req[i] lock-free in parallel.
+ * IE remains enabled while spinning so cross-initiated IPI_TLB requests from
+ * other CPUs are still serviced without deadlock.
+ *
+ * IE-off path: callers with interrupts disabled cannot spin-wait for acks
+ * (they cannot service incoming IPI_TLB requests).  Only kernel_pmap is
+ * permitted (immortal pmap with no page reuse racing ahead of remote flush);
+ * the initiator sets la_tlb_target[cpu].flush_gtrue = 1 lock-free instead of
+ * touching la_tlb_req[self], avoiding any slot corruption if an IE-off path
+ * ever nests or interrupts an active IE-on shootdown on the same CPU.
  */
-#define LA_TLB_POOL	128	/* shootdown descriptors per CPU */
-
-struct la_tlb_sd {
+struct la_tlb_req {
 	pmap_t		pmap;
 	uint64_t	addr1;
 	uint64_t	addr2;
-	cpuset_t	targets;		/* CPUs that must flush this */
-	cpuset_t	acked;		/* CPUs that have flushed this */
-	volatile u_int	remaining; /* atomic: targets not yet acked */
-	uint8_t		op;			/* LA_TLB_OP_* */
-	SLIST_ENTRY(la_tlb_sd) free_link;	/* on la_tlb_free[cpu] */
-	TAILQ_ENTRY(la_tlb_sd) pend_link;	/* on la_tlb_q[cpu] */
-};
+	uint64_t	pm_gen;		/* pmap->pm_tlb_gen captured at post */
+	volatile uint64_t gen;		/* initiator's monotonic sequence */
+	uint8_t		op;		/* LA_TLB_OP_* */
+} __aligned(CACHE_LINE_SIZE);
 
-SLIST_HEAD(la_tlb_freelist, la_tlb_sd);
-TAILQ_HEAD(la_tlb_pendingq, la_tlb_sd);
+struct la_tlb_target {
+	volatile uint64_t pending_from;	/* bit i: initiator i posted sync req */
+	volatile uint32_t flush_gtrue;	/* nonzero: IE-off kernel G=1 flush */
+} __aligned(CACHE_LINE_SIZE);
 
-static struct la_tlb_sd la_tlb_pool[MAXCPU][LA_TLB_POOL];
-static struct la_tlb_freelist la_tlb_free[MAXCPU];
-static struct la_tlb_pendingq la_tlb_q[MAXCPU];
-static struct mtx la_tlb_mtx[MAXCPU];	/* guards free+pending lists */
-static uint32_t la_tlb_flushall_gen[MAXCPU]; /* bumped on pool exhaustion */
-static uint32_t la_tlb_flushall_done[MAXCPU][MAXCPU]; /* [target][initiator] */
-static cpuset_t la_tlb_pending; /* initiators with a non-empty la_tlb_q[] */
+struct la_tlb_ack {
+	volatile uint64_t gen[MAXCPU];	/* last acked req->gen per initiator */
+} __aligned(CACHE_LINE_SIZE);
 
-/*
- * Per-CPU stale-ASID tracking.  When pmap_activate_sw drops an old pmap's
- * ASID, the old ASID's TLB entries linger.  Record it here; la_tlb_local_flush
- * batch-flushes them (via invtlb op 4) before the target ASID's flush.
- */
-#define LA_STALE_MAX	128
-struct la_stale {
-	uint32_t	asids[LA_STALE_MAX];
-	int		count;
-	bool		overflow;
-};
-static struct la_stale la_stale[MAXCPU];
+_Static_assert(MAXCPU <= 64,
+    "la_tlb_target.pending_from is a 64-bit bitmap");
 
-void
-la_stale_add(uint32_t asid)
-{
-	int cpuid;
-
-	if (asid == 0)
-		return;
-	cpuid = PCPU_GET(cpuid);
-	if (la_stale[cpuid].count < LA_STALE_MAX)
-		la_stale[cpuid].asids[la_stale[cpuid].count++] = asid;
-	else
-		la_stale[cpuid].overflow = true;
-}
+static struct la_tlb_req la_tlb_req[MAXCPU];
+static struct la_tlb_target la_tlb_target[MAXCPU];
+static struct la_tlb_ack la_tlb_ack[MAXCPU];
 
 /* Temporary variables for init_secondary()  */
 void *dpcpu[MAXCPU - 1];
@@ -254,21 +232,10 @@ loongarch64_cpu_attach(device_t dev)
 static void
 release_aps(void *dummy __unused)
 {
-	int i, tcpu, tdesc;
+	int i;
 
 	if (mp_ncpus == 1)
 		return;
-
-	/* Initialize the per-CPU TLB shootdown pools before APs come online. */
-	for (tcpu = 0; tcpu < MAXCPU; tcpu++) {
-		SLIST_INIT(&la_tlb_free[tcpu]);
-		TAILQ_INIT(&la_tlb_q[tcpu]);
-		for (tdesc = 0; tdesc < LA_TLB_POOL; tdesc++)
-			SLIST_INSERT_HEAD(&la_tlb_free[tcpu],
-			    &la_tlb_pool[tcpu][tdesc], free_link);
-		mtx_init(&la_tlb_mtx[tcpu], "la tlb shootdown",
-		    NULL, MTX_SPIN);
-	}
 
 	/* Setup the IPI handler */
 	cpuic_setup_ipi(ipi_handler);
@@ -409,20 +376,16 @@ smp_after_idle_runnable(void *arg __unused)
 SYSINIT(smp_after_idle_runnable, SI_SUB_SMP, SI_ORDER_ANY,
     smp_after_idle_runnable, NULL);
 
-void
-la_stale_reset(void)
-{
-	int cpuid = PCPU_GET(cpuid);
-
-	la_stale[cpuid].count = 0;
-	la_stale[cpuid].overflow = false;
-}
+#define	LA_TLB_PAIR_SIZE	((uint64_t)PAGE_SIZE << 1)
+#define	LA_TLB_RANGE_MAX_PAIRS	64
 
 /*
- * Perform the local TLB invalidation described by (pmap, op, addr1, addr2).
+ * Perform the local TLB invalidation described by (pmap, op, addr1, addr2)
+ * and advance cpu_tlb_gen[cpuid] when appropriate.
  */
 static void
-la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2)
+la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2,
+    uint64_t gen)
 {
 	uint32_t asid;
 	uint64_t va;
@@ -432,233 +395,251 @@ la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2)
 		switch (op) {
 		case LA_TLB_OP_PAGE:
 			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid,
-			    addr1 & ~((PAGE_SIZE << 1) - 1));
+			    addr1 & ~(LA_TLB_PAIR_SIZE - 1));
 			break;
 		case LA_TLB_OP_RANGE:
-			for (va = addr1 & ~((PAGE_SIZE << 1) - 1);
-			    va < addr2; va += (PAGE_SIZE << 1))
-				invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid, va);
+			va = addr1 & ~(LA_TLB_PAIR_SIZE - 1);
+			if (addr2 > va &&
+			    (addr2 - va) > LA_TLB_RANGE_MAX_PAIRS *
+			    LA_TLB_PAIR_SIZE) {
+				invtlb_all(INVTLB_CURRENT_GTRUE);
+			} else {
+				for (; va < addr2; va += LA_TLB_PAIR_SIZE)
+					invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid,
+					    va);
+			}
 			break;
 		default:
-			invtlb_all(INVTLB_CURRENT_ALL);
 			/*
-			 * CURRENT_ALL flushed every entry on this CPU,
-			 * including all stale user-ASID entries.  Reset
-			 * the stale tracker so the next user-pmap flush
-			 * doesn't repeat a full G=0 invalidation for
-			 * entries that no longer exist.
+			 * Empty kernel L3 slots preserve PTE_G (V=0, P=0, G=1)
+			 * so all kernel TLB entries have TLB.G == 1; flushing
+			 * G=1 entries preserves user ASID TLBs.
 			 */
-			la_stale_reset();
+			invtlb_all(INVTLB_CURRENT_GTRUE);
 			break;
 		}
 	} else {
-		int cpuid = PCPU_GET(cpuid);
-		int i;
+		register_t intr;
+		int cpuid;
+		bool full_flush;
 
-		critical_enter();
+		intr = intr_disable();
+		cpuid = PCPU_GET(cpuid);
 
 		/*
-		 * Batch-flush stale ASIDs from prior context switches.
-		 * If the stale array overflowed (many switches without
-		 * an invalidation), do a full G=0 flush to catch all
-		 * stale ASIDs including the dropped ones -- the target
-		 * ASID's entries are also flushed, so skip it.
+		 * Flush the target pmap's entries only if its ASID belongs to
+		 * the current ASID generation on this CPU; an expired ASID
+		 * number may have been recycled to another live process after
+		 * wraparound, and its old entries were already evicted by
+		 * flush_tlb_user().
 		 */
-		if (la_stale[cpuid].overflow) {
-			invtlb_all(INVTLB_CURRENT_GFALSE);
-		} else {
-			for (i = 0; i < la_stale[cpuid].count; i++)
-				invtlb(INVTLB_GFALSE_AND_ASID,
-				    la_stale[cpuid].asids[i], 0);
-			/* Flush the target pmap's ASID entries. */
+		if (pmap_asid_valid(pmap, cpuid)) {
 			asid = pmap_get_asid(pmap, cpuid);
-			if (asid != 0)
+			full_flush = false;
+			switch (op) {
+			case LA_TLB_OP_PAGE:
+				invtlb(INVTLB_ADDR_GFALSE_AND_ASID,
+				    asid, addr1 & ~(LA_TLB_PAIR_SIZE - 1));
+				break;
+			case LA_TLB_OP_RANGE:
+				va = addr1 & ~(LA_TLB_PAIR_SIZE - 1);
+				if (addr2 > va && (addr2 - va) <=
+				    LA_TLB_RANGE_MAX_PAIRS *
+				    LA_TLB_PAIR_SIZE) {
+					for (; va < addr2;
+					    va += LA_TLB_PAIR_SIZE)
+						invtlb(
+						    INVTLB_ADDR_GFALSE_AND_ASID,
+						    asid, va);
+				} else if (addr2 > va) {
+					invtlb(INVTLB_GFALSE_AND_ASID, asid, 0);
+					full_flush = true;
+				}
+				break;
+			default:
 				invtlb(INVTLB_GFALSE_AND_ASID, asid, 0);
-			else
-				invtlb_all(INVTLB_CURRENT_GFALSE);
+				full_flush = true;
+				break;
+			}
+			/*
+			 * Only a whole-ASID flush validates skipping ahead
+			 * past missed generations; a partial page/range flush
+			 * may only advance cpu_tlb_gen when it is the exact
+			 * next generation (+1), preserving the gap so
+			 * pmap_activate_sw() flushes the whole ASID on entry.
+			 */
+			if (gen != 0) {
+				if (full_flush) {
+					if (gen > pmap->cpu_tlb_gen[cpuid])
+						pmap->cpu_tlb_gen[cpuid] = gen;
+				} else if (pmap->cpu_tlb_gen[cpuid] + 1 ==
+				    gen) {
+					pmap->cpu_tlb_gen[cpuid] = gen;
+				}
+			}
 		}
-		la_stale[cpuid].count = 0;
-		la_stale[cpuid].overflow = false;
 
-		critical_exit();
+		intr_restore(intr);
 	}
 }
 
 /*
- * Synchronous TLB shootdown via per-CPU lists of descriptors.
+ * Synchronous TLB shootdown via lock-free per-initiator request slots and a
+ * per-target bitmap + ack scoreboard.
  *
- * The initiator pops a descriptor from its per-CPU pool, fills it, appends it
- * to its pending list, and IPIs the targets; the handler drains every other
- * initiator's pending list.  Because every in-flight shootdown from a CPU owns
- * its own descriptor, fire-and-forget shootdowns from the same CPU (IE-off
- * callers such as pmap_qenter/UMA) no longer overwrite an earlier one before
- * the targets have flushed it -- the race that silently dropped invalidations
- * and left stale TLBs on remote CPUs under multi-AP load.
+ * IE-on path: inside critical_enter(), fill la_tlb_req[self], store the
+ * sequence number with mb() before setting each target's pending_from bit,
+ * issue mb() before ipi_selected(), flush locally if active, and spin-wait
+ * for every target's ack followed by an acquire fence.  IE stays enabled
+ * while spinning so incoming IPI_TLB requests are serviced without deadlock.
  *
- * A descriptor returns to the pool once every target has acked it
- * (sd->remaining == 0); the synchronous (IE-on) path spin-waits on that.  An
- * IE-off caller skips the wait (fire-and-forget) -- its descriptor stays on the
- * list until the targets drain it.  If the pool is exhausted the initiator
- * escalates to a full flush (la_tlb_flushall_gen), so no invalidation is lost.
+ * IE-off path: cannot spin for acks; post a lock-free asynchronous G=1
+ * kernel flush request (flush_gtrue) to each target and flush locally.
  */
 void
 smp_targeted_tlb_shootdown(pmap_t pmap, vm_offset_t addr1, vm_offset_t addr2,
     uint8_t op)
 {
-	struct la_tlb_sd *sd, *old;
+	struct la_tlb_req *req;
 	cpuset_t mask;
-	u_int count;
-	uint32_t fagen;
+	uint64_t gen, mygen;
 	int cpu, self;
+	bool local_active;
 
 	if (kdb_active || KERNEL_PANICKED() || !smp_started) {
-		la_tlb_local_flush(pmap, op, addr1, addr2);
+		la_tlb_local_flush(pmap, op, addr1, addr2, 0);
 		return;
 	}
-
-	mask = pmap->pm_active;
-	self = PCPU_GET(cpuid);
-	CPU_CLR(self, &mask);
-	if (CPU_EMPTY(&mask)) {
-		la_tlb_local_flush(pmap, op, addr1, addr2);
-		return;
-	}
-	count = CPU_COUNT(&mask);
 
 	/*
-	 * Critical section + per-CPU spinlock across the list manipulation,
-	 * IPI, and (optional) wait.  IE stays on so incoming shootdown IPIs are
-	 * still serviced; la_invlop_handler skips this CPU's own list, so it
-	 * never blocks on the lock we hold here (no self-deadlock).
+	 * Pin to the current CPU before sampling cpuid and before any
+	 * per-initiator shootdown state is indexed by self.
 	 */
 	critical_enter();
-	mtx_lock_spin(&la_tlb_mtx[self]);
+	self = PCPU_GET(cpuid);
 
-	/* Reclaim fully-acked descriptors (any position) back to the
-	 * free list. */
-	TAILQ_FOREACH_SAFE(sd, &la_tlb_q[self], pend_link, old) {
-		if (atomic_load_int(&sd->remaining) == 0) {
-			TAILQ_REMOVE(&la_tlb_q[self], sd, pend_link);
-			SLIST_INSERT_HEAD(&la_tlb_free[self], sd, free_link);
-		}
+	/*
+	 * Order prior PTE/directory stores and pm_tlb_gen bump before reading
+	 * pmap->pm_active, pairing with CPU_SET_ATOMIC(&pmap->pm_active) +
+	 * mb() before reading pm_tlb_gen in pmap_activate_sw() (Dekker).
+	 */
+	if (pmap == kernel_pmap)
+		gen = 0;
+	else
+		gen = atomic_fetchadd_64(&pmap->pm_tlb_gen, 1) + 1;
+	mb();
+	mask = pmap->pm_active;
+	local_active = (pmap == kernel_pmap) || CPU_ISSET(self, &mask);
+	CPU_CLR(self, &mask);
+	if (CPU_EMPTY(&mask)) {
+		if (local_active)
+			la_tlb_local_flush(pmap, op, addr1, addr2, gen);
+		critical_exit();
+		return;
 	}
-	if (TAILQ_EMPTY(&la_tlb_q[self]))
-		CPU_CLR_ATOMIC(self, &la_tlb_pending);
 
-	sd = SLIST_FIRST(&la_tlb_free[self]);
-	if (sd != NULL) {
-		SLIST_REMOVE_HEAD(&la_tlb_free[self], free_link);
-		sd->pmap = pmap;
-		sd->addr1 = addr1;
-		sd->addr2 = addr2;
-		sd->op = op;
-		sd->targets = mask;
-		CPU_ZERO(&sd->acked);
-		atomic_store_int(&sd->remaining, count);
-		TAILQ_INSERT_TAIL(&la_tlb_q[self], sd, pend_link);
-		CPU_SET_ATOMIC(self, &la_tlb_pending);
-		mtx_unlock_spin(&la_tlb_mtx[self]);
+	if ((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0) {
+		req = &la_tlb_req[self];
+		mygen = req->gen + 1;
+		req->pmap = pmap;
+		req->addr1 = addr1;
+		req->addr2 = addr2;
+		req->pm_gen = gen;
+		req->op = op;
+		atomic_store_64(&req->gen, mygen);
+		/*
+		 * Order req fields and req->gen stores before setting
+		 * pending_from bits for any target handler already in flight.
+		 */
+		mb();
+		CPU_FOREACH_ISSET(cpu, &mask)
+			atomic_set_64(&la_tlb_target[cpu].pending_from,
+			    1UL << self);
+		/*
+		 * Raw AMOs carry no implicit ordering: order pending_from
+		 * before ipi_selected()'s pc_pending_ipis store so an in-flight
+		 * ipi_handler() cannot consume IPI_TLB before seeing our bit.
+		 */
+		mb();
 
 		ipi_selected(mask, IPI_TLB);
-		la_tlb_local_flush(pmap, op, addr1, addr2);
+		if (local_active)
+			la_tlb_local_flush(pmap, op, addr1, addr2, gen);
 
-		if ((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0) {
-			TLB_DBG("TLB shootdown: cpu%d sync wait mask=%#x "
-			    "op=%d va=%#lx\n",
-			    self, *(uint32_t *)&mask, op, (u_long)addr1);
-			while (atomic_load_int(&sd->remaining) != 0)
+		TLB_DBG("TLB shootdown: cpu%d sync wait mask=%#lx "
+		    "op=%d va=%#lx\n",
+		    self, (u_long)mask.__bits[0], op, (u_long)addr1);
+		CPU_FOREACH_ISSET(cpu, &mask) {
+			while (atomic_load_64(&la_tlb_ack[cpu].gen[self]) !=
+			    mygen)
 				cpu_spinwait();
-		} else {
-			/*
-			 * Interrupts disabled: we cannot spin-wait for the
-			 * targets to drain this descriptor.  It stays on the
-			 * pending list, still referencing sd->pmap, until
-			 * la_invlop_handler drains it (and calls
-			 * pmap_get_asid(sd->pmap)).  Only kernel_pmap
-			 * (immortal) is safe to reference that way -- a user
-			 * pmap could be freed by pmap_release before the
-			 * targets drain, a use-after-free.  Every current
-			 * IE-off caller targets kernel_pmap; keep it that way.
-			 */
-			KASSERT(pmap == kernel_pmap,
-			    ("IE-off TLB shootdown posted for non-kernel "
-			    "pmap %p",
-			    pmap));
 		}
+		atomic_thread_fence_acq();
 	} else {
 		/*
-		 * Pool exhausted (>= LA_TLB_POOL in-flight from this CPU):
-		 * escalate to a full flush so no invalidation is lost; the
-		 * targets pick this up via la_tlb_flushall_gen.
+		 * Interrupts disabled: cannot spin-wait for remote acks.
+		 * Only kernel_pmap (immortal, no page freeing behind an
+		 * in-flight shootdown) is safe on this fire-and-forget path.
 		 */
-		atomic_add_int(&la_tlb_flushall_gen[self], 1);
-		fagen = atomic_load_int(&la_tlb_flushall_gen[self]);
-		CPU_SET_ATOMIC(self, &la_tlb_pending);
-		mtx_unlock_spin(&la_tlb_mtx[self]);
+		KASSERT(pmap == kernel_pmap,
+		    ("IE-off TLB shootdown posted for non-kernel pmap %p",
+		    pmap));
+		CPU_FOREACH_ISSET(cpu, &mask)
+			atomic_store_32(&la_tlb_target[cpu].flush_gtrue, 1);
+		mb();
 
 		ipi_selected(mask, IPI_TLB);
-		la_tlb_local_flush(pmap, LA_TLB_OP_ALL, 0, 0);
-
-		if ((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0) {
-			CPU_FOREACH(cpu) {
-				if (!CPU_ISSET(cpu, &mask))
-					continue;
-				while (atomic_load_int(
-				    &la_tlb_flushall_done[cpu][self]) < fagen)
-					cpu_spinwait();
-			}
-		}
+		la_tlb_local_flush(pmap, op, addr1, addr2, 0);
 	}
 	critical_exit();
 }
 
 /*
- * IPI_TLB handler: drain every other initiator's pending list, flushing each
- * descriptor this CPU hasn't acked yet, and service any pending full-flush
- * fallback.  This CPU's own list (i == self) is skipped -- the initiator
- * flushes itself locally, and taking our own lock here would self-deadlock if
- * we interrupted the initiator while it holds it.  The flush happens before
- * the ack so the initiator's wait (on sd->remaining) only completes once this
- * CPU's stale entry is actually gone.
+ * IPI_TLB handler: drain lock-free per-initiator requests in parallel across
+ * targets, then service any pending asynchronous IE-off kernel G=1 flush.
  */
 static void
 la_invlop_handler(void)
 {
-	struct la_tlb_sd *sd;
-	cpuset_t pend;
-	uint32_t fagen;
+	struct la_tlb_req *req;
+	uint64_t from, reqgen;
 	int self, i;
 
 	self = PCPU_GET(cpuid);
+
 	/*
-	 * Scan only initiators that currently have descriptors queued, instead
-	 * of every CPU.  An initiator sets its bit under la_tlb_mtx[] before
-	 * sending the IPI, and the IPI doorbell fence publishes that store
-	 * before this handler runs, so a just-posted descriptor is never
-	 * missed.  A stale bit (the initiator drained its queue after this
-	 * snapshot) is harmless: we lock, scan an empty queue, and exit.
+	 * Atomically swap out the pending_from bitmap first, then execute mb()
+	 * before loading req->gen/fields so any request whose pending bit was
+	 * observed sees the latest slot contents.  A late poster arriving after
+	 * the swap re-sets its bit, and its IPI doorbell fence ensures another
+	 * IPI_TLB or loop iteration picks it up.  Pass req->pm_gen into
+	 * la_tlb_local_flush() so partial flushes strictly preserve +1
+	 * contiguous cpu_tlb_gen advancement.
 	 */
-	pend = la_tlb_pending;
-	CPU_CLR(self, &pend);
-	CPU_FOREACH(i) {
-		if (!CPU_ISSET(i, &pend))
-			continue;
-		mtx_lock_spin(&la_tlb_mtx[i]);
-		TAILQ_FOREACH(sd, &la_tlb_q[i], pend_link) {
-			if (CPU_ISSET(self, &sd->targets) &&
-			    !CPU_ISSET(self, &sd->acked)) {
-				la_tlb_local_flush(sd->pmap, sd->op,
-				    sd->addr1, sd->addr2);
-				CPU_SET(self, &sd->acked);
-				atomic_subtract_int(&sd->remaining, 1);
-			}
+	from = atomic_readandclear_64(&la_tlb_target[self].pending_from);
+	if (from != 0) {
+		mb();
+		while (from != 0) {
+			i = ffsl(from) - 1;
+			from &= ~(1UL << i);
+			req = &la_tlb_req[i];
+			reqgen = atomic_load_64(&req->gen);
+			la_tlb_local_flush(req->pmap, req->op,
+			    req->addr1, req->addr2, req->pm_gen);
+			atomic_store_rel_64(&la_tlb_ack[self].gen[i], reqgen);
 		}
-		fagen = atomic_load_int(&la_tlb_flushall_gen[i]);
-		if (fagen > atomic_load_int(&la_tlb_flushall_done[self][i])) {
-			la_tlb_local_flush(kernel_pmap, LA_TLB_OP_ALL, 0, 0);
-			atomic_store_int(&la_tlb_flushall_done[self][i], fagen);
-		}
-		mtx_unlock_spin(&la_tlb_mtx[i]);
+	}
+
+	/*
+	 * Fast-path load avoids an unconditional RMW atomic on normal IE-on
+	 * shootdowns; since this runs with IE=0 and only self clears it,
+	 * flush_gtrue cannot transition 1->0 before atomic_readandclear_32.
+	 */
+	if (__predict_false(
+	    atomic_load_32(&la_tlb_target[self].flush_gtrue) != 0)) {
+		(void)atomic_readandclear_32(&la_tlb_target[self].flush_gtrue);
+		mb();
+		invtlb_all(INVTLB_CURRENT_GTRUE);
 	}
 }
 
