@@ -8,6 +8,7 @@ ident		LOONG3A6000
 # ACPI subsystem: brings in ACPICA + defines DEV_ACPI, compiles
 # uart_cpu_acpi.c (reads the SPCR for the console UART) and the ACPI bus.
 device		acpi
+device		ls7a_rtc
 
 # SATA/AHCI storage: the Loongson LS7A AHCI controller (0x7a18) is present on
 # the 3A6000.  The generic ahci(4) driver claims it (PCI class 01-06-01); any
