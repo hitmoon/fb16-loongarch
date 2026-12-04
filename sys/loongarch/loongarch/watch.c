@@ -22,6 +22,8 @@
  * is the caller's job (ptrace PT_SETDBREGS, or the debug.la_watch sysctl).
  */
 
+#include "opt_ddb.h"
+
 #include <sys/cdefs.h>
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -523,7 +525,7 @@ kdb_cpu_set_singlestep(void)
 	csr_write64(0, LOONGARCH_CSR_IB0MASK);
 	csr_write64(CSR_DBC_PLV0, LOONGARCH_CSR_IB0CTRL);
 	csr_write64(0, LOONGARCH_CSR_IB0ASID);
-	csr_write64(CSR_FWPC_SKIP, LOONGARCH_CSR_FWPS);
+	csr_write64(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
 	kdb_frame->tf_prmd |= CSR_PRMD_PWE;
 }
 
