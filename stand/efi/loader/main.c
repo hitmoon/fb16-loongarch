@@ -1093,8 +1093,19 @@ parse_uefi_con_out(void)
 	 * A SPCR in the ACPI fixed tables documents a serial port used for the
 	 * console. It may mirror a video console, or may be stand alone. If it
 	 * is present, we return RB_SERIAL and will use it for the kernel.
+	 *
+	 * LoongArch: skip SPCR detection.  QEMU's SPCR describes the ns16550
+	 * with BitWidth=32, which maps to regshft=2 -- one byte past the
+	 * 8-byte MMIO region -- and the HOB/FDT fallback in efi_get_table()
+	 * can hand back an FDT pointer as the RSDP when no ACPI table is
+	 * present.  The kernel gets the correct UART config from the loader
+	 * environment, SPCR, or its built-in fallback instead.
 	 */
+#ifdef __loongarch__
+	how = 0;
+#else
 	how = check_acpi_spcr();
+#endif
 	sz = sizeof(buf);
 	rv = efi_global_getenv("ConOut", buf, &sz);
 	if (rv != EFI_SUCCESS)
