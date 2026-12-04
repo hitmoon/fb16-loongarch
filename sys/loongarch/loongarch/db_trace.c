@@ -125,8 +125,10 @@ void
 db_trace_self(void)
 {
 	struct unwind_state frame;
+	uintptr_t sp;
 
-	frame.sp = (uintptr_t)__builtin_frame_address(1);
+	__asm __volatile("move %0, $sp" : "=&r" (sp));
+	frame.sp = sp;
 	frame.fp = (uintptr_t)__builtin_frame_address(0);
 	frame.pc = (uintptr_t)db_trace_self;
 	db_stack_trace_cmd(curthread, &frame);
