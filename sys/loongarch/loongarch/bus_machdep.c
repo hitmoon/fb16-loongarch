@@ -31,6 +31,7 @@
 #include <vm/vm.h>
 #include <vm/pmap.h>
 
+#include <machine/atomic.h>
 #include <machine/bus.h>
 
 uint8_t  generic_bs_r_1(void *, bus_space_handle_t, bus_size_t);
@@ -103,6 +104,7 @@ static void
 generic_bs_barrier(void *t, bus_space_handle_t bsh, bus_size_t offset,
     bus_size_t size, int flags)
 {
+	mb();
 }
 
 static int
