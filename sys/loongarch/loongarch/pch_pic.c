@@ -488,15 +488,15 @@ pch_pic_setup_intr(device_t dev, struct intr_irqsrc *isrc,
 
 	switch (data->type) {
 #ifdef DEV_ACPI
-	case INTR_MAP_DATA_ACPI:
-		/*
-		 * LS7A PCH-PIC INTx: level-triggered, active-low.
-		 * Per-source only -- the global reset leaves unused inputs
-		 * at the default level/high so floating lines don't fire.
-		 */
-		edge = true;
-		pol_low = true;
+	case INTR_MAP_DATA_ACPI: {
+		/* Honor the ACPI GSI trigger and polarity for this input. */
+		struct intr_map_data_acpi *daa =
+		    (struct intr_map_data_acpi *)data;
+
+		edge = daa->trig == INTR_TRIGGER_EDGE;
+		pol_low = daa->pol == INTR_POLARITY_LOW;
 		break;
+	}
 #endif
 	case INTR_MAP_DATA_FDT: {
 		struct intr_map_data_fdt *daf;
