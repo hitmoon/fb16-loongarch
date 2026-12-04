@@ -200,6 +200,7 @@ acpi_pcib_route_interrupt(device_t pcib, device_t dev, int pin,
     if (pr.pr_entry == NULL) {
 	device_printf(pcib, "no PRT entry for %d.%d.INT%c\n", pci_get_bus(dev),
 	    pci_get_slot(dev), 'A' + pin);
+	interrupt = pci_read_config(dev, PCIR_INTLINE, 1);
 	goto out;
     }
     prt = pr.pr_entry;
