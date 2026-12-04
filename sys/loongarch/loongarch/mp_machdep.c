@@ -55,6 +55,7 @@
 #include <vm/vm_map.h>
 
 #include <machine/intr.h>
+#include <machine/machdep.h>
 #include <machine/cpufunc.h>
 #include <machine/smp.h>
 #include <machine/tlb.h>

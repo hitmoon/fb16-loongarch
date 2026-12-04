@@ -648,6 +648,18 @@ int	acpi_iort_lookup_pci_id(device_t bus, device_t child, uintptr_t *devid);
 int	acpi_iort_alloc_msi(device_t bus, device_t child, int *count);
 #endif
 
+#ifdef __loongarch__
+/*
+ * LoongArch has no IORT table; provide the subset of the ARM IORT
+ * interfaces referenced by the generic ACPI PCI host bridge driver.
+ * The stubs live in sys/loongarch/acpica/acpi_machdep.c.
+ */
+int	acpi_iort_map_pci_msi(u_int seg, u_int rid, intptr_t *xref,
+	    u_int *devid);
+int	acpi_iort_map_pci_smmuv3(u_int seg, u_int rid, uint64_t *xref,
+	    u_int *devid);
+#endif
+
 int acpi_get_pld_info(struct sbuf *sb, uint8_t *pldbuf, size_t len);
 size_t acpi_add_pld_sysctl(ACPI_HANDLE ah, struct sysctl_ctx_list *ctx,
 			   struct sysctl_oid_list *tree, uint8_t *port_pld);
