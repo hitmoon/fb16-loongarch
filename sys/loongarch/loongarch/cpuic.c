@@ -328,11 +328,14 @@ cpuic_setup_ipi(driver_filter_t filt)
 		if (intr_event_create(&isrc->isrc_event, isrc, 0, IRQ_IPI,
 		    NULL, NULL, NULL, NULL, "ipi") != 0)
 			panic("%s: intr_event_create failed", __func__);
-		cpuic_enable_intr(cpuic_sc->dev, isrc);
 	}
 	if (intr_event_add_handler(isrc->isrc_event, "ipi", filt, NULL, NULL,
 	    intr_priority(INTR_TYPE_MISC), INTR_TYPE_MISC, NULL) != 0)
 		panic("%s: intr_event_add_handler failed", __func__);
+	isrc->isrc_handlers++;
+	CPU_SET(PCPU_GET(cpuid), &isrc->isrc_cpu);
+	/* Publish the handler before unmasking a possibly pending IPI. */
+	cpuic_enable_intr(cpuic_sc->dev, isrc);
 }
 #endif	/* SMP */
 
@@ -358,11 +361,15 @@ cpuic_setup_cpu_intr(const char *name, driver_filter_t *filt,
 		    NULL, NULL, NULL, NULL, "int%u", irq);
 		if (error != 0)
 			return (error);
-		cpuic_enable_intr(cpuic_sc->dev, isrc);
 	}
 
 	error = intr_event_add_handler(isrc->isrc_event, name, filt, handler,
 	    arg, intr_priority(flags), flags, cookiep);
+	if (error == 0) {
+		isrc->isrc_handlers++;
+		CPU_SET(PCPU_GET(cpuid), &isrc->isrc_cpu);
+		cpuic_enable_intr(cpuic_sc->dev, isrc);
+	}
 	return (error);
 }
 
