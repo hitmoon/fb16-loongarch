@@ -567,14 +567,12 @@ bounce_bus_dmamap_load_phys(bus_dma_tag_t dmat, bus_dmamap_t map,
 	int error;
 
 	/*
-	 * Tolerate reload-without-unload: many drivers reload a dmamap
-	 * without bus_dmamap_unload() (amd64's IOMMU tolerates this, so the
-	 * bug is widespread).  On this bounce layer sync_count only resets on
-	 * unload, so a bare reload would accumulate and fail with EFBIG.
-	 * Match amd64 tolerance by unloading first.
+	 * Tolerate a reload only at the start of a new mapping.  Later
+	 * chunks of an mbuf chain, unmapped mbuf or uio must retain the
+	 * bounce pages and sync entries accumulated by earlier chunks.
 	 */
-	if (__predict_false(!STAILQ_EMPTY(&map->bpages) ||
-	    map->sync_count != 0))
+	if (__predict_false(*segp == -1 &&
+	    (!STAILQ_EMPTY(&map->bpages) || map->sync_count != 0)))
 		bounce_bus_dmamap_unload(dmat, map);
 
 	if (segs == NULL)
@@ -647,15 +645,9 @@ bounce_bus_dmamap_load_buffer(bus_dma_tag_t dmat, bus_dmamap_t map, void *buf,
 	char *kvaddr, *vaddr, *sl_vend;
 	int error;
 
-	/*
-	 * Tolerate reload-without-unload: many drivers reload a dmamap
-	 * without bus_dmamap_unload() (amd64's IOMMU tolerates this, so the
-	 * bug is widespread).  On this bounce layer sync_count only resets on
-	 * unload, so a bare reload would accumulate and fail with EFBIG.
-	 * Match amd64 tolerance by unloading first.
-	 */
-	if (__predict_false(!STAILQ_EMPTY(&map->bpages) ||
-	    map->sync_count != 0))
+	/* Keep earlier chunks of the same mapping intact. */
+	if (__predict_false(*segp == -1 &&
+	    (!STAILQ_EMPTY(&map->bpages) || map->sync_count != 0)))
 		bounce_bus_dmamap_unload(dmat, map);
 
 	if (segs == NULL)
