@@ -339,8 +339,26 @@ pci_host_generic_acpi_init(device_t dev)
 			if (FLAG_TYPE(range->flags) == FLAG_TYPE_IO &&
 			    range->pci_base == 0 &&
 			    range->phys_base == 0x18000000 &&
-			    range->size == 0x10000)
+			    range->size == 0x10000) {
 				range->size = 0x2000000;
+			} else if ((FLAG_TYPE(range->flags) == FLAG_TYPE_MEM ||
+			    FLAG_TYPE(range->flags) == FLAG_TYPE_PMEM) &&
+			    range->pci_base == range->phys_base &&
+			    range->pci_base >= 0xe0000000000ULL &&
+			    range->pci_base < 0xf0000000000ULL &&
+			    (range->pci_base & 0x00ffffffffffULL) +
+			    range->size <= 0x010000000000ULL) {
+				/*
+				 * Firmware may report the CPU HT1 address
+				 * (0xe48_0000_0000) with TranslationOffset 0
+				 * while LS7A 64-bit BARs hold 40-bit PCI bus
+				 * addresses (0x48_xxxx_xxxx).  Keep phys_base
+				 * as the CPU address and strip the HT1 prefix
+				 * from pci_base so rman matches firmware BARs
+				 * and maps them to 0xe48_xxxx_xxxx.
+				 */
+				range->pci_base &= 0x00ffffffffffULL;
+			}
 		}
 	}
 #endif
