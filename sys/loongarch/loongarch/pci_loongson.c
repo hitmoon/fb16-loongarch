@@ -236,6 +236,9 @@ loongson_pcib_read_config(device_t dev, u_int bus, u_int slot, u_int func,
 		return (~0U);
 	if ((slot > PCI_SLOTMAX) || (func > PCI_FUNCMAX) || (reg > PCIE_REGMAX))
 		return (~0U);
+	if ((bytes != 1 && bytes != 2 && bytes != 4) ||
+	    (reg & (bytes - 1)) != 0)
+		return (~0U);
 
 	busrel = bus - sc->base.bus_start;
 	if (loongson_pdev_hidden(busrel, slot, func))
@@ -270,6 +273,9 @@ loongson_pcib_write_config(device_t dev, u_int bus, u_int slot, u_int func,
 	if ((bus < sc->base.bus_start) || (bus > sc->base.bus_end))
 		return;
 	if ((slot > PCI_SLOTMAX) || (func > PCI_FUNCMAX) || (reg > PCIE_REGMAX))
+		return;
+	if ((bytes != 1 && bytes != 2 && bytes != 4) ||
+	    (reg & (bytes - 1)) != 0)
 		return;
 
 	busrel = bus - sc->base.bus_start;
