@@ -66,6 +66,8 @@ dev/pci/pci_host_generic.c		optional pci
 dev/pci/pci_host_generic_acpi.c		optional pci acpi
 dev/acpica/acpi_pcib.c			optional acpi pci
 dev/acpica/acpi_pci_link.c		optional acpi pci
+loongarch/acpica/acpi_machdep.c		optional acpi
+loongarch/acpica/OsdEnvironment.c	optional acpi
 
 # Zstd
 contrib/zstd/lib/freebsd/zstd_kfreebsd.c		optional zstdio compile-with ${ZSTD_C}

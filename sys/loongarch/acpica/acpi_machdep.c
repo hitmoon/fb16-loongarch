@@ -44,6 +44,7 @@
 #include <vm/pmap.h>
 
 #include <machine/machdep.h>
+#include <machine/pci_cfgreg.h>
 
 #include <contrib/dev/acpica/include/acpi.h>
 #include <contrib/dev/acpica/include/accommon.h>
@@ -431,14 +432,14 @@ loongarch_acpi_pch_msi_info(vm_paddr_t *doorbell, u_int *start, u_int *count)
  * ENOENT makes the PCI code fall back to default interrupt/MSI routing.
  */
 int
-acpi_iort_map_pci_msi(u_int seg, u_int rid, u_int *xref, u_int *devid)
+acpi_iort_map_pci_msi(u_int seg, u_int rid, intptr_t *xref, u_int *devid)
 {
 
 	return (ENOENT);
 }
 
 int
-acpi_iort_map_pci_smmuv3(u_int seg, u_int rid, u_int *xref, u_int *devid)
+acpi_iort_map_pci_smmuv3(u_int seg, u_int rid, uint64_t *xref, u_int *devid)
 {
 
 	return (ENOENT);

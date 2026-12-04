@@ -344,7 +344,7 @@ db_disasm(vm_offset_t loc, bool altfmt)
 	for (op = ops; op->name != NULL; op++) {
 		if (((insn ^ op->match) & op->mask) != 0)
 			continue;
-		op->pr((struct op *)op, loc, insn);
+		op->pr(__DECONST(struct op *, op), loc, insn);
 		return (loc + 4);
 	}
 
