@@ -13,4 +13,13 @@
 #ifndef	_MACHINE_PCI_CFGREG_H
 #define	_MACHINE_PCI_CFGREG_H
 
+/*
+ * Declarations for the stub implementations in acpica/acpi_machdep.c;
+ * referenced by the MI ACPICA code (OsdHardware.c, acpi_pcib_acpi.c,
+ * acpi_pci_link.c).
+ */
+int		pci_cfgregopen(void);
+uint32_t	pci_cfgregread(int, int, int, int, int, int);
+void		pci_cfgregwrite(int, int, int, int, int, uint32_t, int);
+
 #endif /* !_MACHINE_PCI_CFGREG_H */
