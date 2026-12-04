@@ -187,6 +187,15 @@ pch_pic_bit_clr(struct pch_pic_softc *sc, int offset, int bit)
 }
 
 static void
+pch_pic_ack(struct pch_pic_softc *sc, u_int irq)
+{
+
+	/* INTCLR is write-only; a read-modify-write has undefined read data. */
+	pch_pic_write(sc, PCH_PIC_CLR + (irq / PIC_COUNT_PER_REG) * 4,
+	    1U << (irq % PIC_COUNT_PER_REG));
+}
+
+static void
 pch_pic_reset(struct pch_pic_softc *sc)
 {
 	int i;
@@ -448,7 +457,7 @@ pch_pic_enable_intr(device_t dev, struct intr_irqsrc *isrc)
 
 	mtx_lock_spin(&sc->mtx);
 	/* Ack/re-arm + unmask so the source can fire. */
-	pch_pic_bit_set(sc, PCH_PIC_CLR, irq);
+	pch_pic_ack(sc, irq);
 	pch_pic_bit_clr(sc, PCH_PIC_MASK, irq);
 	mtx_unlock_spin(&sc->mtx);
 }
@@ -568,7 +577,7 @@ pch_pic_pre_ithread(device_t dev, struct intr_irqsrc *isrc)
 	pisrc->storm_throttled = (pisrc->storm_refire >= PCH_PIC_STORM_LIMIT);
 	/* Ack/re-arm (CLR) while masked. */
 	pch_pic_bit_set(sc, PCH_PIC_MASK, pisrc->irq);
-	pch_pic_bit_set(sc, PCH_PIC_CLR, pisrc->irq);
+	pch_pic_ack(sc, pisrc->irq);
 	mtx_unlock_spin(&sc->mtx);
 }
 
