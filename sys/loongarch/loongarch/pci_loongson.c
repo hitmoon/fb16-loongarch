@@ -178,7 +178,8 @@ loongson_pcib_attach(device_t dev)
 	 * Take over config-space allocation: the generic core will skip its own
 	 * ECAM rid-0 alloc, and we map the larger cfg1 window below.
 	 */
-	sc->base.quirks |= PCIE_CUSTOM_CONFIG_SPACE_QUIRK;
+	sc->base.quirks |= PCIE_CUSTOM_CONFIG_SPACE_QUIRK |
+	    PCIE_ECAM_LOONGSON_QUIRK;
 
 	error = pci_host_generic_acpi_init(dev);
 	if (error != 0)
