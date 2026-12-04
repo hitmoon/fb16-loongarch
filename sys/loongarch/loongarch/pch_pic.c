@@ -209,15 +209,8 @@ pch_pic_reset(struct pch_pic_softc *sc)
 	}
 
 	for (i = 0; i < 2; i++) {
-		/*
-		 * Clear all MASK bits (0 = enabled).  The MASK register
-		 * gates interrupt forwarding; since the ISRC returned by
-		 * pic_map_intr is owned by EIOINTC, PIC_ENABLE_INTR goes
-		 * to EIOINTC and never reaches PCH-PIC to clear MASK.
-		 * We unmask everything at init and rely on EIOINTC's
-		 * per-vector enable/disable for interrupt control.
-		 */
-		pch_pic_write(sc, PCH_PIC_MASK + 4 * i, 0);
+		/* Unmask only inputs with an installed interrupt handler. */
+		pch_pic_write(sc, PCH_PIC_MASK + 4 * i, 0xffffffff);
 		pch_pic_write(sc, PCH_PIC_CLR + 4 * i, 0xFFFFFFFF);
 		/*
 		 * Distribution mode = fixed (7A1000 manual §5.4: AUTO_CTRL
