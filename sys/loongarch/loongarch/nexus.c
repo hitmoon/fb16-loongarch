@@ -512,6 +512,14 @@ nexus_acpi_probe(device_t dev)
 	if (loongarch_efi_acpi_rsdp() == 0)
 		return (ENXIO);
 
+	/*
+	 * Like arm64, the platform nexus must run acpi_identify() before the
+	 * acpi device probes: it initializes the ACPICA subsystem and tables
+	 * and fills in acpi_desc.  acpi_attach() no longer does this itself.
+	 */
+	if (acpi_identify() != 0)
+		return (ENXIO);
+
 	device_quiet(dev);
 	return (BUS_PROBE_DEFAULT);
 }
