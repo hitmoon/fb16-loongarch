@@ -25,6 +25,7 @@
 #include <sys/interrupt.h>
 #include <sys/smp.h>
 
+#include <machine/atomic.h>
 #include <machine/bus.h>
 #include <machine/cpu.h>
 #include <machine/cpufunc.h>
@@ -48,6 +49,9 @@ struct cpuic_irqsrc {
 struct cpuic_softc {
 	device_t		dev;
 	struct cpuic_irqsrc	isrcs[INTC_NIRQS];
+#ifdef SMP
+	driver_filter_t		*ipi_filter;
+#endif
 };
 
 static struct cpuic_softc *cpuic_sc;	/* for the CPU-local intr helpers */
@@ -280,16 +284,37 @@ static int
 cpuic_intr(void *arg)
 {
 	struct trapframe *frame;
+	struct thread *td;
 	struct cpuic_softc *sc;
 	uint32_t estatus, is;
 	int bit;
 	struct cpuic_irqsrc *src;
+#ifdef SMP
+	driver_filter_t *ipi_filt;
+#endif
 
 	sc = arg;
-	frame = curthread->td_intr_frame;
+	td = curthread;
+	frame = td->td_intr_frame;
 
 	estatus = csr_read32(LOONGARCH_CSR_ESTAT);
 	is = estatus & CSR_ESTAT_IS;
+
+#ifdef SMP
+	if ((is & (1U << IRQ_IPI)) != 0) {
+		is &= ~(1U << IRQ_IPI);
+		ipi_filt = atomic_load_ptr(&sc->ipi_filter);
+		if (ipi_filt != NULL) {
+			td->td_intr_nesting_level++;
+			ipi_filt(NULL);
+			td->td_intr_nesting_level--;
+		} else {
+			cpuic_disable_intr(sc->dev, &sc->isrcs[IRQ_IPI].isrc);
+			device_printf(sc->dev, "Stray irq %u disabled\n",
+			    IRQ_IPI);
+		}
+	}
+#endif
 
 	while ((bit = ffs(is)) != 0) {
 		bit--;
@@ -310,10 +335,10 @@ cpuic_intr(void *arg)
 
 #ifdef SMP
 /*
- * Register the IPI receive filter on the CPU-local IRQ_IPI line and unmask it
- * in ECFG.  The filter itself (which processes the per-CPU pending IPI action
- * bitmap) lives in mp_machdep.c; this attaches it to the cpuic IRQ_IPI ISRC,
- * replacing the old loongarch_setup_ipihandler() helper in intr_machdep.c.
+ * Register the direct IPI receive filter on cpuic_sc->ipi_filter and unmask
+ * IRQ_IPI in ECFG.  IPIs are dispatched directly from cpuic_intr() without
+ * entering intr_event_handle() so broadcast IPIs avoid global ie_active
+ * atomic contention.
  */
 void
 cpuic_setup_ipi(driver_filter_t filt)
@@ -322,16 +347,12 @@ cpuic_setup_ipi(driver_filter_t filt)
 
 	if (cpuic_sc == NULL)
 		panic("%s: cpuic not initialized", __func__);
+	if (filt == NULL)
+		panic("%s: NULL IPI filter", __func__);
 
 	isrc = &cpuic_sc->isrcs[IRQ_IPI].isrc;
-	if (isrc->isrc_event == NULL) {
-		if (intr_event_create(&isrc->isrc_event, isrc, 0, IRQ_IPI,
-		    NULL, NULL, NULL, NULL, "ipi") != 0)
-			panic("%s: intr_event_create failed", __func__);
-	}
-	if (intr_event_add_handler(isrc->isrc_event, "ipi", filt, NULL, NULL,
-	    intr_priority(INTR_TYPE_MISC), INTR_TYPE_MISC, NULL) != 0)
-		panic("%s: intr_event_add_handler failed", __func__);
+	atomic_store_rel_ptr((volatile uintptr_t *)&cpuic_sc->ipi_filter,
+	    (uintptr_t)filt);
 	isrc->isrc_handlers++;
 	CPU_SET(PCPU_GET(cpuid), &isrc->isrc_cpu);
 	/* Publish the handler before unmasking a possibly pending IPI. */
