@@ -578,8 +578,7 @@ ipi_handler(void *arg)
 	cpu = PCPU_GET(cpuid);
 
 	for (;;) {
-		mb();
-
+		/* amswap_db.w provides full barrier ordering around draining. */
 		ipi_bitmap = atomic_readandclear_int(PCPU_PTR(pending_ipis));
 
 		if (ipi_bitmap == 0) {
@@ -605,8 +604,6 @@ ipi_handler(void *arg)
 			bit = (bit - 1);
 			ipi = (1 << bit);
 			ipi_bitmap &= ~ipi;
-
-			mb();
 
 			switch (ipi) {
 			case IPI_AST:
