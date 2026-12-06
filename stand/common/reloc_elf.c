@@ -48,12 +48,12 @@ int
 __elfN(reloc)(struct elf_file *ef, symaddr_fn *symaddr, const void *reldata,
     int reltype, Elf_Addr relbase, Elf_Addr dataaddr, void *data, size_t len)
 {
-#if (defined(__aarch64__) || defined(__amd64__) || defined(__i386__)) && \
-    __ELF_WORD_SIZE == 64
+#if (defined(__aarch64__) || defined(__amd64__) || defined(__i386__) || \
+    defined(__loongarch__)) && __ELF_WORD_SIZE == 64
 	Elf64_Addr *where, val;
 	Elf_Addr addend, addr;
 	Elf_Size rtype;
-#if defined(__amd64__) || defined(__i386__)
+#if defined(__amd64__) || defined(__i386__) || defined(__loongarch__)
 	Elf_Size symidx;
 #endif
 	const Elf_Rel *rel;
@@ -66,7 +66,7 @@ __elfN(reloc)(struct elf_file *ef, symaddr_fn *symaddr, const void *reldata,
 		    dataaddr);
 		addend = 0;
 		rtype = ELF_R_TYPE(rel->r_info);
-#if defined(__amd64__) || defined(__i386__)
+#if defined(__amd64__) || defined(__i386__) || defined(__loongarch__)
 		symidx = ELF_R_SYM(rel->r_info);
 #endif
 		addend = 0;
@@ -77,7 +77,7 @@ __elfN(reloc)(struct elf_file *ef, symaddr_fn *symaddr, const void *reldata,
 		    dataaddr);
 		addend = rela->r_addend;
 		rtype = ELF_R_TYPE(rela->r_info);
-#if defined(__amd64__) || defined(__i386__)
+#if defined(__amd64__) || defined(__i386__) || defined(__loongarch__)
 		symidx = ELF_R_SYM(rela->r_info);
 #endif
 		break;
@@ -100,8 +100,13 @@ __elfN(reloc)(struct elf_file *ef, symaddr_fn *symaddr, const void *reldata,
 #define	R_X86_64_RELATIVE	8
 #define	R_X86_64_IRELATIVE	37
 
+#define	RELOC_64		R_X86_64_64
 #define	RELOC_RELATIVE		R_X86_64_RELATIVE
 #define	RELOC_IRELATIVE		R_X86_64_IRELATIVE
+#elif defined(__loongarch__)
+#define	RELOC_64		R_LARCH_64
+#define	RELOC_RELATIVE		R_LARCH_RELATIVE
+#define	RELOC_IRELATIVE		R_LARCH_IRELATIVE
 #endif
 
 	switch (rtype) {
@@ -113,13 +118,13 @@ __elfN(reloc)(struct elf_file *ef, symaddr_fn *symaddr, const void *reldata,
 	case RELOC_IRELATIVE:
 		/* leave it to kernel */
 		break;
-#if defined(__amd64__) || defined(__i386__)
-	case R_X86_64_64:		/* S + A */
+#ifdef RELOC_64
+	case RELOC_64:			/* S + A */
 		addr = symaddr(ef, symidx);
 		if (addr == 0)
 			return (ESRCH);
 		val = addr + addend;
-		*where = val;
+		memcpy(where, &val, sizeof(val));
 		break;
 #endif
 	default:

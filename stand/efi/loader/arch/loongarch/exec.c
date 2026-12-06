@@ -79,12 +79,25 @@ __elfN(exec)(struct preloaded_file *fp)
 	panic("exec returned");
 }
 
+static int
+__elfN(obj_exec)(struct preloaded_file *fp __unused)
+{
+
+	return (EFTYPE);
+}
+
 static struct file_format loongarch_elf = {
 	.l_load = __elfN(loadfile),
 	.l_exec = __elfN(exec)
 };
 
+static struct file_format loongarch_elf_obj = {
+	.l_load = __elfN(obj_loadfile),
+	.l_exec = __elfN(obj_exec)
+};
+
 struct file_format *file_formats[] = {
 	&loongarch_elf,
+	&loongarch_elf_obj,
 	NULL
 };
