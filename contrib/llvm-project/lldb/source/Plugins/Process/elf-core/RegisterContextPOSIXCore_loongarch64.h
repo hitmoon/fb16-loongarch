@@ -53,6 +53,8 @@ protected:
 private:
   lldb_private::DataExtractor m_gpr;
   lldb_private::DataExtractor m_fpr;
+  lldb_private::DataExtractor m_lsx;
+  lldb_private::DataExtractor m_lasx;
 };
 
 #endif // LLDB_SOURCE_PLUGINS_PROCESS_ELF_CORE_REGISTERCONTEXTPOSIXCORE_LOONGARCH64_H
