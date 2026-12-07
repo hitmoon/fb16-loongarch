@@ -70,6 +70,13 @@ enum {
 };
 }
 
+namespace LOONGARCH {
+enum {
+  NT_LSX = 0xa02,
+  NT_LASX = 0xa03,
+};
+}
+
 struct CoreNote {
   ELFNote info;
   DataExtractor data;
@@ -159,6 +166,16 @@ constexpr RegsetDesc PPC_VMX_Desc[] = {
 
 constexpr RegsetDesc PPC_VSX_Desc[] = {
     {llvm::Triple::Linux, llvm::Triple::UnknownArch, llvm::ELF::NT_PPC_VSX},
+};
+
+constexpr RegsetDesc LOONGARCH_LSX_Desc[] = {
+    {llvm::Triple::FreeBSD, llvm::Triple::loongarch64, LOONGARCH::NT_LSX},
+    {llvm::Triple::Linux, llvm::Triple::loongarch64, LOONGARCH::NT_LSX},
+};
+
+constexpr RegsetDesc LOONGARCH_LASX_Desc[] = {
+    {llvm::Triple::FreeBSD, llvm::Triple::loongarch64, LOONGARCH::NT_LASX},
+    {llvm::Triple::Linux, llvm::Triple::loongarch64, LOONGARCH::NT_LASX},
 };
 
 } // namespace lldb_private
