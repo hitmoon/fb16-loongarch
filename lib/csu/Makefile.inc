@@ -64,7 +64,6 @@ Scrt1.o: Scrt1_c.o ${CRT1OBJS} ${CRT1OBJ}
 crtbrand.o: ${SRCTOP}/sys/sys/param.h
 
 crtbegin.o: crtbegin.c
-crtbeginS.o: crtbegin.c
 crtbeginT.o: crtbegin.c
 crtend.o: crtend.c
 crtendS.o: crtend.c
@@ -72,17 +71,28 @@ crtendS.o: crtend.c
 crtbegin.o crtend.o crtbeginT.o:
 	${CC} ${CFLAGS} -I${.CURDIR} -c -o ${.TARGET} ${.ALLSRC:N*.h:[1]}
 
-crtbeginS.o crtendS.o:
-	${CC} ${CFLAGS} -I${.CURDIR} ${CFLAGS_CRTS} -c -o ${.TARGET} \
-	    ${.ALLSRC:N*.h:[1]}
-
 .if ${MACHINE_CPUARCH} != "loongarch"
+CRTBEGINS_OBJ=	crtbeginS.o
+
 crti_s.o: crti.S
 	${CC} ${CFLAGS} ${ACFLAGS} -c ${.ALLSRC:M*.S} -o ${.TARGET}
 
 crti.o: crti_s.o crtbrand.o
 	${LD} ${_LDFLAGS} -o ${.TARGET} -r ${.ALLSRC:M*.o}
+.else
+# LoongArch omits crti.o, so link crtbrand.o into crtbeginS.o to provide
+# the FreeBSD ABI note tag for shared libraries.
+CLEANFILES+=	crtbeginS_c.o
+CRTBEGINS_OBJ=	crtbeginS_c.o
+
+crtbeginS.o: crtbeginS_c.o crtbrand.o
+	${LD} ${_LDFLAGS} -o ${.TARGET} -r ${.ALLSRC:M*.o}
 .endif
+
+${CRTBEGINS_OBJ}: crtbegin.c
+${CRTBEGINS_OBJ} crtendS.o:
+	${CC} ${CFLAGS} -I${.CURDIR} ${CFLAGS_CRTS} -c -o ${.TARGET} \
+	    ${.ALLSRC:N*.h:[1]}
 
 .endif
 
