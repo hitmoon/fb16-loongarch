@@ -66,18 +66,6 @@ struct trapframe {
 	uint64_t tf_era;
 	uint64_t tf_badvaddr;
 
-	uint64_t fa[8];
-	uint64_t ft[16];
-	uint64_t fs[8];
-	uint64_t fcsr0;
-	uint64_t fcc;
-	/*
-	 * Vector register storage for LSX (128-bit) / LASX (256-bit).
-	 * 32 slots of 32 bytes each; saved only when EUEN has LSXEN/LASXEN
-	 * set.  The low 64/128 bits alias the scalar FP / LSX view of the
-	 * same physical register.
-	 */
-	uint64_t tf_vregs[32][4];
 	/* Original syscal arg0 */
 	uint64_t tf_a0;
 };

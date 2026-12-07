@@ -52,6 +52,7 @@ void csr_mail_send(uint64_t data, int cpu, int mailbox);
 #define	LA_TLB_OP_PAGE		0
 #define	LA_TLB_OP_RANGE		1
 #define	LA_TLB_OP_ALL		2
+#define	LA_TLB_OP_RELEASE	3
 
 struct pmap;
 

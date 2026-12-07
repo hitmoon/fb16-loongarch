@@ -62,7 +62,10 @@ ASSYM(PCB_RA, offsetof(struct pcb, ra));
 ASSYM(PCB_SP, offsetof(struct pcb, sp));
 ASSYM(PCB_TP, offsetof(struct pcb, tp));
 ASSYM(PCB_FP, offsetof(struct pcb, fp));
-ASSYM(PCB_F, offsetof(struct pcb, fa));
+ASSYM(PCB_VREGS, offsetof(struct pcb, pcb_vregs));
+ASSYM(PCB_FCSR0, offsetof(struct pcb, pcb_fcsr0));
+ASSYM(PCB_FCC, offsetof(struct pcb, pcb_fcc));
+ASSYM(PCB_FPFLAGS, offsetof(struct pcb, pcb_fpflags));
 
 ASSYM(SF_UC, offsetof(struct sigframe, sf_uc));
 
@@ -128,42 +131,6 @@ ASSYM(TF_EUEN, offsetof(struct trapframe, tf_euen));
 ASSYM(TF_MISC, offsetof(struct trapframe, tf_misc));
 ASSYM(TF_ECFG, offsetof(struct trapframe, tf_ecfg));
 ASSYM(TF_ESTAT, offsetof(struct trapframe, tf_estat));
-
-ASSYM(TF_FR0, offsetof(struct trapframe, fa[0]));
-ASSYM(TF_FR1, offsetof(struct trapframe, fa[1]));
-ASSYM(TF_FR2, offsetof(struct trapframe, fa[2]));
-ASSYM(TF_FR3, offsetof(struct trapframe, fa[3]));
-ASSYM(TF_FR4, offsetof(struct trapframe, fa[4]));
-ASSYM(TF_FR5, offsetof(struct trapframe, fa[5]));
-ASSYM(TF_FR6, offsetof(struct trapframe, fa[6]));
-ASSYM(TF_FR7, offsetof(struct trapframe, fa[7]));
-ASSYM(TF_FR8, offsetof(struct trapframe, ft[0]));
-ASSYM(TF_FR9, offsetof(struct trapframe, ft[1]));
-ASSYM(TF_FR10, offsetof(struct trapframe, ft[2]));
-ASSYM(TF_FR11, offsetof(struct trapframe, ft[3]));
-ASSYM(TF_FR12, offsetof(struct trapframe, ft[4]));
-ASSYM(TF_FR13, offsetof(struct trapframe, ft[5]));
-ASSYM(TF_FR14, offsetof(struct trapframe, ft[6]));
-ASSYM(TF_FR15, offsetof(struct trapframe, ft[7]));
-ASSYM(TF_FR16, offsetof(struct trapframe, ft[8]));
-ASSYM(TF_FR17, offsetof(struct trapframe, ft[9]));
-ASSYM(TF_FR18, offsetof(struct trapframe, ft[10]));
-ASSYM(TF_FR19, offsetof(struct trapframe, ft[11]));
-ASSYM(TF_FR20, offsetof(struct trapframe, ft[12]));
-ASSYM(TF_FR21, offsetof(struct trapframe, ft[13]));
-ASSYM(TF_FR22, offsetof(struct trapframe, ft[14]));
-ASSYM(TF_FR23, offsetof(struct trapframe, ft[15]));
-ASSYM(TF_FR24, offsetof(struct trapframe, fs[0]));
-ASSYM(TF_FR25, offsetof(struct trapframe, fs[1]));
-ASSYM(TF_FR26, offsetof(struct trapframe, fs[2]));
-ASSYM(TF_FR27, offsetof(struct trapframe, fs[3]));
-ASSYM(TF_FR28, offsetof(struct trapframe, fs[4]));
-ASSYM(TF_FR29, offsetof(struct trapframe, fs[5]));
-ASSYM(TF_FR30, offsetof(struct trapframe, fs[6]));
-ASSYM(TF_FR31, offsetof(struct trapframe, fs[7]));
-ASSYM(TF_FCSR0, offsetof(struct trapframe, fcsr0));
-ASSYM(TF_FCC, offsetof(struct trapframe, fcc));
-ASSYM(TF_VREGS, offsetof(struct trapframe, tf_vregs));
 
 ASSYM(LOONGARCH_BOOTPARAMS_SIZE, sizeof(struct loongarch_bootparams));
 ASSYM(LOONGARCH_BOOTPARAMS_KERN_PGD,

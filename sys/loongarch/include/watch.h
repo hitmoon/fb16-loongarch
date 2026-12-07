@@ -26,6 +26,8 @@ struct la_watch_slot {
 /* Per-thread desired watchpoint state, stored in struct mdthread. */
 struct la_watch_image {
 	struct la_watch_slot	slot[LA_WATCH_NSLOTS];
+	__uint32_t		active_mask;	/* bit i set iff slot[i].ctrl != 0 */
+	__uint32_t		_pad;
 };
 
 struct thread;

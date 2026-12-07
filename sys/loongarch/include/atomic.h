@@ -89,18 +89,20 @@ static __inline int atomic_cmpset_16(__volatile uint16_t *, uint16_t, uint16_t);
 static __inline int atomic_fcmpset_16(__volatile uint16_t *, uint16_t *,
     uint16_t);
 
+/*
+ * All 32-bit and 64-bit set/clear/add/subtract primitives below use _db AMOs,
+ * which already provide full before-and-after memory ordering.
+ */
 #define	ATOMIC_ACQ_REL(NAME, WIDTH)				\
 static __inline  void							\
 atomic_##NAME##_acq_##WIDTH(__volatile uint##WIDTH##_t *p, uint##WIDTH##_t v)\
 {									\
 	atomic_##NAME##_##WIDTH(p, v);					\
-	ldacq_mb(); 							\
 }									\
 									\
 static __inline  void							\
 atomic_##NAME##_rel_##WIDTH(__volatile uint##WIDTH##_t *p, uint##WIDTH##_t v)\
 {									\
-	strel_mb();							\
 	atomic_##NAME##_##WIDTH(p, v);					\
 }
 
@@ -112,7 +114,8 @@ atomic_cmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
 	int retval;							\
 									\
 	retval = atomic_cmpset_##WIDTH(p, cmpval, newval);		\
-	ldacq_mb();							\
+	if (retval)							\
+		ldacq_mb();						\
 	return (retval);						\
 }									\
 									\
@@ -132,7 +135,8 @@ atomic_fcmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
 	int retval;							\
 									\
 	retval = atomic_fcmpset_##WIDTH(p, cmpval, newval);		\
-	ldacq_mb();							\
+	if (retval)							\
+		ldacq_mb();						\
 	return (retval);						\
 }									\
 									\
@@ -587,26 +591,19 @@ ATOMIC_ACQ_REL(subtract, 64)
 ATOMIC_CMPSET_ACQ_REL(64);
 ATOMIC_FCMPSET_ACQ_REL(64);
 
+/* amor_db.d / amand_db.d already provide full barrier ordering. */
 static __inline int
 atomic_testandset_acq_64(volatile uint64_t *p, u_int val)
 {
-	int ret;
 
-	ret = atomic_testandset_64(p, val);
-	ldacq_mb();
-
-	return (ret);
+	return (atomic_testandset_64(p, val));
 }
 
 static __inline int
 atomic_testandclear_acq_64(volatile uint64_t *p, u_int val)
 {
-	int ret;
 
-	ret = atomic_testandclear_64(p, val);
-	ldacq_mb();
-
-	return (ret);
+	return (atomic_testandclear_64(p, val));
 }
 
 static __inline uint64_t
@@ -633,23 +630,15 @@ atomic_store_rel_64(volatile uint64_t *p, uint64_t val)
 static __inline int
 atomic_testandset_rel_64(volatile uint64_t *p, u_int val)
 {
-	int ret;
 
-	strel_mb();
-	ret = atomic_testandset_64(p, val);
-
-	return (ret);
+	return (atomic_testandset_64(p, val));
 }
 
 static __inline int
 atomic_testandclear_rel_64(volatile uint64_t *p, u_int val)
 {
-	int ret;
 
-	strel_mb();
-	ret = atomic_testandclear_64(p, val);
-
-	return (ret);
+	return (atomic_testandclear_64(p, val));
 }
 
 #define	atomic_add_acq_long		atomic_add_acq_64

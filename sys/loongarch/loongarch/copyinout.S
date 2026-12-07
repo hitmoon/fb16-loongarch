@@ -54,52 +54,66 @@ END(copyio_fault)
 	SET_FAULT_HANDLER($a6, $a7)	/* Set the handler */
 	ENTER_USER_ACCESS($a7)
 
-	li.d	$t2, GRLEN_BYTES
-	blt	$a2, $t2, 4f		/* Byte-copy if len < GRLEN_BYTES */
+	/* Bulk 64-byte (cacheline) unrolled copy. */
+	li.d	$t8, 64
+	bltu	$a2, $t8, 2f
+1:
+	ld.d	$t0, $a0, 0
+	ld.d	$t1, $a0, 8
+	ld.d	$t2, $a0, 16
+	ld.d	$t3, $a0, 24
+	ld.d	$t4, $a0, 32
+	ld.d	$t5, $a0, 40
+	ld.d	$t6, $a0, 48
+	ld.d	$t7, $a0, 56
+	addi.d	$a0, $a0, 64
+	st.d	$t0, $a1, 0
+	st.d	$t1, $a1, 8
+	st.d	$t2, $a1, 16
+	st.d	$t3, $a1, 24
+	st.d	$t4, $a1, 32
+	st.d	$t5, $a1, 40
+	st.d	$t6, $a1, 48
+	st.d	$t7, $a1, 56
+	addi.d	$a1, $a1, 64
+	addi.d	$a2, $a2, -64
+	bgeu	$a2, $t8, 1b
 
-	/*
-	 * Compare lower bits of src and dest.
-	 * If they are aligned with each other, we can do word copy.
-	 */
-	li.d	$t2, (GRLEN_BYTES-1)
-	and	$t0, $a0, $t2			/* Low bits of src */
-	and	$t1, $a1, $t2			/* Low bits of dest */
-	bne	$t0, $t1, 4f		/* Misaligned. Go to byte copy */
-	li.d	$t2, GRLEN_BYTES
-	beqz	$t0, 2f			/* Already word-aligned, skip ahead */
+	/* Remaining 8-byte doublewords. */
+2:
+	li.d	$t8, 8
+	bltu	$a2, $t8, 4f
+3:
+	ld.d	$t0, $a0, 0
+	addi.d	$a0, $a0, 8
+	st.d	$t0, $a1, 0
+	addi.d	$a1, $a1, 8
+	addi.d	$a2, $a2, -8
+	bgeu	$a2, $t8, 3b
 
-	/* Byte copy until the first word-aligned address */
-1:	ld.b	$a4, $a0, 0		/* Load byte from src */
-	addi.d	$a0, $a0, 1
-	st.b	$a4, $a1, 0		/* Store byte in dest */
-	addi.d	$a1, $a1, 1
-	addi.d	$a2, $a2, -1		/* len-- */
-	li.d	$t1, (GRLEN_BYTES-1)
-	and	$t0, $a0, $t1
-	bnez	$t0, $1b
-	la.pcrel	$t3, 3f
-	jr	$t3
-
-	/* Copy words */
-2:	ld.d	$a4, $a0, 0		/* Load word from src */
-	addi.d	$a0, $a0, GRLEN_BYTES
-	st.d	$a4, $a1, 0		/* Store word in dest */
-	addi.d	$a1, $a1, GRLEN_BYTES
-	addi.d	$a2, $a2, -GRLEN_BYTES	/* len -= GRLEN_BYTES */
-3:	bgeu	$a2, $t2, 2b		/* Again if len >= GRLEN_BYTES */
-
-	/* Check if we're finished */
-	beqz	$a2, 5f
-
-	/* Copy any remaining bytes */
-4:	ld.b	$a4, $a0, 0		/* Load byte from src */
-	addi.d	$a0, $a0, 1
-	st.b	$a4, $a1, 0		/* Store byte in dest */
-	addi.d	$a1, $a1, 1
-	addi.d	$a2, $a2, -1		/* len-- */
-	bnez	$a2, 4b
-
-5:	EXIT_USER_ACCESS($a7)
+	/* Remaining 0..7 bytes via 4/2/1-byte tail. */
+4:
+	beqz	$a2, 7f
+	andi	$t0, $a2, 4
+	beqz	$t0, 5f
+	ld.w	$t1, $a0, 0
+	st.w	$t1, $a1, 0
+	addi.d	$a0, $a0, 4
+	addi.d	$a1, $a1, 4
+5:
+	andi	$t0, $a2, 2
+	beqz	$t0, 6f
+	ld.h	$t1, $a0, 0
+	st.h	$t1, $a1, 0
+	addi.d	$a0, $a0, 2
+	addi.d	$a1, $a1, 2
+6:
+	andi	$t0, $a2, 1
+	beqz	$t0, 7f
+	ld.b	$t1, $a0, 0
+	st.b	$t1, $a1, 0
+7:
+	EXIT_USER_ACCESS($a7)
 	SET_FAULT_HANDLER($zero, $a7)	/* Clear the handler */
 	.endm
 
@@ -111,6 +125,7 @@ END(copyio_fault)
 ENTRY(copyout)
 	beqz	$a2, copyout_end	/* If len == 0 then skip loop */
 	add.d	$a3, $a1, $a2
+	bltu	$a3, $a1, copyio_fault_nopcb
 	li.d	$a4, VM_MAXUSER_ADDRESS
 	bgeu	$a3, $a4, copyio_fault_nopcb
 
@@ -129,6 +144,7 @@ END(copyout)
 ENTRY(copyin)
 	beqz	$a2, copyin_end	/* If len == 0 then skip loop */
 	add.d	$a3, $a0, $a2
+	bltu	$a3, $a0, copyio_fault_nopcb
 	li.d	$a4, VM_MAXUSER_ADDRESS
 	bgeu	$a3, $a4, copyio_fault_nopcb
 

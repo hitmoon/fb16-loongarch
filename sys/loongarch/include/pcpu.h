@@ -41,7 +41,8 @@
 	uint64_t pc_asid_value;		/* current ASID value */ \
 	uint32_t pc_asid_mask;		/* ASID bit mask */ \
 	u_int pc_acpi_id;		/* ACPI CPU id */		\
-	char __pad[32];			/* Pad to factor of PAGE_SIZE */
+	uint32_t pc_watch_armed;	/* Armed DB/IB0 slot mask */	\
+	char __pad[28];			/* Pad to factor of PAGE_SIZE */
 
 #ifdef _KERNEL
 

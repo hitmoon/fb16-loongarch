@@ -1,0 +1,14 @@
+#
+# GENERIC-NODEBUG -- WITNESS and INVARIANTS free kernel configuration file
+#		     for FreeBSD/LoongArch
+#
+# This configuration file removes debugging options, including INVARIANTS,
+# WITNESS, USB_DEBUG, and HID_DEBUG, which have significant performance
+# impact on running systems.  Use this kernel for benchmarking and
+# production testing.
+#
+
+include		"GENERIC"
+include		"std.nodebug"
+
+ident		GENERIC-NODEBUG

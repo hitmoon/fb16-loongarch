@@ -48,6 +48,7 @@
 #include <sys/ucontext.h>
 
 #include <machine/cpu.h>
+#include <machine/cpufunc.h>
 #include <machine/fpe.h>
 #include <machine/kdb.h>
 #include <machine/pcb.h>
@@ -61,6 +62,11 @@
 #include <vm/vm_param.h>
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
+
+CTASSERT(PCB_FP_STARTED == CSR_EUEN_FPEN);
+CTASSERT(PCB_FP_LSX_STARTED == CSR_EUEN_LSXEN);
+CTASSERT(PCB_FP_LASX_STARTED == CSR_EUEN_LASXEN);
+CTASSERT(offsetof(struct pcb, pcb_onfault) < 2048);
 
 static void get_fpcontext(struct thread *td, mcontext_t *mcp);
 static void set_fpcontext(struct thread *td, mcontext_t *mcp);
@@ -109,16 +115,20 @@ set_regs(struct thread *td, struct reg *regs)
 int
 fill_fpregs(struct thread *td, struct fpreg *regs)
 {
-	struct trapframe *tf;
+	struct pcb *pcb;
+	int i;
 
-	tf = td->td_frame;
-
-	if ((td->td_pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-		memcpy(&regs->fpr[0], tf->fa, sizeof(tf->fa));
-		memcpy(&regs->fpr[8], tf->ft, sizeof(tf->ft));
-		memcpy(&regs->fpr[24], tf->fs, sizeof(tf->fs));
-		regs->fcc = tf->fcc;
-		regs->fcsr = (uint32_t)tf->fcsr0;
+	pcb = td->td_pcb;
+	if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+		if (td == curthread) {
+			critical_enter();
+			fpe_state_save(td);
+			critical_exit();
+		}
+		for (i = 0; i < 32; i++)
+			regs->fpr[i] = pcb->pcb_vregs[i][0];
+		regs->fcc = pcb->pcb_fcc;
+		regs->fcsr = (uint32_t)pcb->pcb_fcsr0;
 	} else
 		memset(regs, 0, sizeof(*regs));
 
@@ -128,27 +138,22 @@ fill_fpregs(struct thread *td, struct fpreg *regs)
 int
 set_fpregs(struct thread *td, struct fpreg *regs)
 {
-	struct trapframe *tf;
+	struct pcb *pcb;
 	int i;
 
-	/*
-	 * Write FP state into the trapframe (what load_registers restores on
-	 * return to userland), not the PCB -- writing the PCB had no effect on
-	 * resume.  fcc and fcsr are written from their explicit fields.
-	 */
-	tf = td->td_frame;
-
-	memcpy(tf->fa, &regs->fpr[0], sizeof(tf->fa));
-	memcpy(tf->ft, &regs->fpr[8], sizeof(tf->ft));
-	memcpy(tf->fs, &regs->fpr[24], sizeof(tf->fs));
-	tf->fcc = regs->fcc;
-	tf->fcsr0 = regs->fcsr;
-	if ((tf->tf_euen & (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)) != 0) {
-		for (i = 0; i < 32; i++)
-			tf->tf_vregs[i][0] = regs->fpr[i];
-	}
-	tf->tf_euen |= CSR_EUEN_FPEN;
-	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED;
+	pcb = td->td_pcb;
+	critical_enter();
+	if (td == curthread &&
+	    (pcb->pcb_fpflags & (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0)
+		fpe_state_save(td);
+	for (i = 0; i < 32; i++)
+		pcb->pcb_vregs[i][0] = regs->fpr[i];
+	pcb->pcb_fcc = regs->fcc;
+	pcb->pcb_fcsr0 = regs->fcsr;
+	pcb->pcb_fpflags |= PCB_FP_STARTED;
+	if (td == curthread)
+		fpe_state_load(td);
+	critical_exit();
 
 	return (0);
 }
@@ -174,6 +179,7 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 {
 	struct la_watch_image *img = &td->td_md.md_watch;
 	uint64_t addr, ctrl;
+	uint32_t mask;
 	unsigned i;
 
 	/*
@@ -200,14 +206,24 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 	}
 
 	/* Commit the image. */
+	mask = 0;
+
 	for (i = 0; i < LA_WATCH_SLOTS; i++) {
 		img->slot[i].addr = regs->db_slots[i].db_addr;
 		img->slot[i].ctrl = regs->db_slots[i].db_ctrl;
+		if (regs->db_slots[i].db_ctrl != 0)
+			mask |= (1u << i);
 	}
+	img->active_mask = mask;
 
 	/* Reload the hardware now if the target is the current thread. */
-	if (td == curthread)
+	if (td == curthread) {
+		register_t intr;
+
+		intr = intr_disable();
 		la_watch_load(td);
+		intr_restore(intr);
+	}
 
 	return (0);
 }
@@ -237,6 +253,9 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 
 	pcb->pcb_fpflags &= ~(PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 	    PCB_FP_LASX_STARTED);
+	critical_enter();
+	fpe_state_load(td);
+	critical_exit();
 }
 
 /* Sanity check these are the same size, they will be memcpy'd to and from */
@@ -310,12 +329,6 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 
 	tf->tf_era = mcp->mc_gpregs.gp_era;
 	tf->tf_prmd = mcp->mc_gpregs.gp_prmd;
-	/*
-	 * EUEN is not part of the mcontext.  Re-enable FP for the resumed
-	 * thread iff the saved context carries FP state.
-	 * sigreturn re-enables LSX/LASX below from the SIMD block.
-	 */
-	tf->tf_euen = (mcp->mc_flags & _MC_FP_VALID) != 0 ? CSR_EUEN_FPEN : 0;
 	set_fpcontext(td, mcp);
 
 	return (0);
@@ -324,30 +337,23 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 static void
 get_fpcontext(struct thread *td, mcontext_t *mcp)
 {
-	struct trapframe *tf;
 	struct pcb *pcb;
+	int i;
 
-	tf = td->td_frame;
 	pcb = td->td_pcb;
-
 	if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
 		KASSERT((pcb->pcb_fpflags & ~(PCB_FP_USERMASK |
 		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) == 0,
 		    ("Non-userspace FPE flags set in get_fpcontext"));
-		/*
-		 * save_registers captures the thread's authoritative FP state
-		 * in td_frame (fa/ft/fs, fcsr0, fcc) on user->kernel entry and
-		 * load_registers restores from there on return.  Read td_frame
-		 * directly instead of calling fpe_state_save(), which snapshots
-		 * live CPU FP registers (potentially belonging to another
-		 * thread after a context switch) or leaves the PCB stale when
-		 * hardware FPEN is 0.
-		 */
-		memcpy(&mcp->mc_fpregs.fp_regs[0], tf->fa, sizeof(tf->fa));
-		memcpy(&mcp->mc_fpregs.fp_regs[8], tf->ft, sizeof(tf->ft));
-		memcpy(&mcp->mc_fpregs.fp_regs[24], tf->fs, sizeof(tf->fs));
-		mcp->mc_fpregs.fp_fcsr = tf->fcsr0;
-		mcp->mc_fpregs.fcc = tf->fcc;
+		if (td == curthread) {
+			critical_enter();
+			fpe_state_save(td);
+			critical_exit();
+		}
+		for (i = 0; i < 32; i++)
+			mcp->mc_fpregs.fp_regs[i] = pcb->pcb_vregs[i][0];
+		mcp->mc_fpregs.fp_fcsr = pcb->pcb_fcsr0;
+		mcp->mc_fpregs.fcc = pcb->pcb_fcc;
 		mcp->mc_fpregs.fp_flags = pcb->pcb_fpflags;
 		mcp->mc_flags |= _MC_FP_VALID;
 	}
@@ -356,33 +362,29 @@ get_fpcontext(struct thread *td, mcontext_t *mcp)
 static void
 set_fpcontext(struct thread *td, mcontext_t *mcp)
 {
-	struct trapframe *tf;
+	struct pcb *pcb;
+	int i;
 
+	pcb = td->td_pcb;
 	critical_enter();
 
 	if ((mcp->mc_flags & _MC_FP_VALID) != 0) {
-		tf = td->td_frame;
-		/*
-		 * On return to userland load_registers restores the FP
-		 * register set from the trapframe (fa/ft/fs / fcsr0), not
-		 * from the PCB.  Install the saved FP state into the trapframe
-		 * here: the previous code wrote the PCB, which load_registers
-		 * ignores, so on sigreturn the signal handler's FPRs/fcsr
-		 * resumed and any async signal corrupted the victim's FP state.
-		 * get_fpcontext() and fill_fpregs() also read the trapframe,
-		 * so the PCB needs no separate update.
-		 */
-		memcpy(tf->fa, &mcp->mc_fpregs.fp_regs[0], sizeof(tf->fa));
-		memcpy(tf->ft, &mcp->mc_fpregs.fp_regs[8], sizeof(tf->ft));
-		memcpy(tf->fs, &mcp->mc_fpregs.fp_regs[24], sizeof(tf->fs));
-		tf->fcsr0 = mcp->mc_fpregs.fp_fcsr;
-		tf->fcc = mcp->mc_fpregs.fcc;
-		td->td_pcb->pcb_fpflags =
+		for (i = 0; i < 32; i++) {
+			pcb->pcb_vregs[i][0] = mcp->mc_fpregs.fp_regs[i];
+			pcb->pcb_vregs[i][1] = 0;
+			pcb->pcb_vregs[i][2] = 0;
+			pcb->pcb_vregs[i][3] = 0;
+		}
+		pcb->pcb_fcsr0 = mcp->mc_fpregs.fp_fcsr;
+		pcb->pcb_fcc = mcp->mc_fpregs.fcc;
+		pcb->pcb_fpflags =
 		    mcp->mc_fpregs.fp_flags & PCB_FP_USERMASK;
 	} else {
-		td->td_pcb->pcb_fpflags &= ~(PCB_FP_STARTED |
+		pcb->pcb_fpflags &= ~(PCB_FP_STARTED |
 		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED);
 	}
+	if (td == curthread)
+		fpe_state_load(td);
 
 	critical_exit();
 }
@@ -409,7 +411,7 @@ sys_sigreturn(struct thread *td, struct sigreturn_args *uap)
 	 */
 	if ((uc.uc_mcontext.mc_flags & _MC_FP_SIMD) != 0) {
 		struct loongarch_simd_ctx sc;
-		struct trapframe *tf = td->td_frame;
+		struct pcb *pcb = td->td_pcb;
 
 		error = copyin((void *)(uintptr_t)uc.uc_mcontext.mc_spare[0],
 		    &sc, sizeof(sc));
@@ -419,29 +421,23 @@ sys_sigreturn(struct thread *td, struct sigreturn_args *uap)
 		    (sc.d_magic != LOONGARCH_SIMD_MAGIC_LSX &&
 		    sc.d_magic != LOONGARCH_SIMD_MAGIC_LASX))
 			return (EINVAL);
+		critical_enter();
 		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
-			tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN |
-			    CSR_EUEN_LASXEN;
 			for (int i = 0; i < 32; i++)
-				memcpy(tf->tf_vregs[i], sc.d_regs[i], 32);
-			td->td_pcb->pcb_fpflags |= PCB_FP_STARTED |
+				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 32);
+			pcb->pcb_fpflags |= PCB_FP_STARTED |
 			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
 		} else {
-			tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
 			for (int i = 0; i < 32; i++) {
-				memcpy(tf->tf_vregs[i], sc.d_regs[i], 16);
-				tf->tf_vregs[i][2] = 0;
-				tf->tf_vregs[i][3] = 0;
+				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 16);
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
 			}
-			td->td_pcb->pcb_fpflags |=
+			pcb->pcb_fpflags |=
 			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
 		}
-		for (int i = 0; i < 8; i++)
-			tf->fa[i] = tf->tf_vregs[i][0];
-		for (int i = 0; i < 16; i++)
-			tf->ft[i] = tf->tf_vregs[8 + i][0];
-		for (int i = 0; i < 8; i++)
-			tf->fs[i] = tf->tf_vregs[24 + i][0];
+		fpe_state_load(td);
+		critical_exit();
 	}
 
 	/* Restore signal mask. */
@@ -493,18 +489,19 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	bzero(&frame, sizeof(frame));
 	get_mcontext(td, &frame.sf_uc.uc_mcontext, 0);
 	/*
+	 * get_mcontext() above already flushed live FP/SIMD state to td_pcb.
 	 * If the thread has LSX/LASX active, snapshot its vector state into
-	 * the sigframe's SIMD block and record it in the mcontext; sigreturn
-	 * restores it so a handler that uses SIMD cannot clobber the preempted
-	 * thread's vectors.  The block rides along with the frame copyout.
+	 * the sigframe's SIMD block and record it in the mcontext.
 	 */
-	if ((tf->tf_euen & (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)) != 0) {
+	if ((td->td_pcb->pcb_fpflags &
+	    (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0) {
 		frame.sf_simd.d_size = sizeof(frame.sf_simd);
 		frame.sf_simd.d_magic =
-		    (tf->tf_euen & CSR_EUEN_LASXEN) != 0 ?
+		    (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
 		    LOONGARCH_SIMD_MAGIC_LASX : LOONGARCH_SIMD_MAGIC_LSX;
 		for (int i = 0; i < 32; i++)
-			memcpy(frame.sf_simd.d_regs[i], tf->tf_vregs[i], 32);
+			memcpy(frame.sf_simd.d_regs[i],
+			    td->td_pcb->pcb_vregs[i], 32);
 		frame.sf_uc.uc_mcontext.mc_flags |= _MC_FP_SIMD;
 		frame.sf_uc.uc_mcontext.mc_spare[0] =
 		    (uint64_t)(uintptr_t)&fp->sf_simd;

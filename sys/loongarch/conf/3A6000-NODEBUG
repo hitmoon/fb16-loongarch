@@ -1,0 +1,16 @@
+#
+# 3A6000-NODEBUG -- Production / benchmark kernel configuration for
+#		    Loongson 3A6000 without INVARIANTS, KTR, or verbose
+#		    debug options.
+#
+# Disables INVARIANTS, INVARIANT_SUPPORT, KTR, USB_DEBUG, HID_DEBUG, and
+# BOOTVERBOSE while keeping KDB/DDB available for crash diagnosis.
+#
+
+include		"3A6000"
+include		"std.nodebug"
+
+ident		LOONG3A6000-NODEBUG
+
+nooptions	KTR
+nooptions	BOOTVERBOSE

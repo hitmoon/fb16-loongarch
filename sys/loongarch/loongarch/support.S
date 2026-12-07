@@ -4,6 +4,7 @@
  * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  */
 
+#include <machine/param.h>
 #include <machine/asm.h>
 #include <machine/setjmp.h>
 #include <machine/loongarchreg.h>
@@ -247,3 +248,57 @@ ENTRY(longjmp)
 	move	$a0, $a1
 	jr	$ra
 END(longjmp)
+
+/*
+ * void pagezero(void *p)
+ *
+ * Zero a page-aligned PAGE_SIZE region using 64-byte unrolled doubleword stores.
+ */
+ENTRY(pagezero)
+	li.d	$a1, PAGE_SIZE
+	add.d	$a1, $a0, $a1
+1:
+	st.d	$zero, $a0, 0
+	st.d	$zero, $a0, 8
+	st.d	$zero, $a0, 16
+	st.d	$zero, $a0, 24
+	st.d	$zero, $a0, 32
+	st.d	$zero, $a0, 40
+	st.d	$zero, $a0, 48
+	st.d	$zero, $a0, 56
+	addi.d	$a0, $a0, 64
+	bne	$a0, $a1, 1b
+	jr	$ra
+END(pagezero)
+
+/*
+ * void pagecopy(void *s, void *d)
+ *
+ * Copy a page-aligned PAGE_SIZE region from s ($a0) to d ($a1) using
+ * 64-byte unrolled doubleword loads and stores.
+ */
+ENTRY(pagecopy)
+	li.d	$a2, PAGE_SIZE
+	add.d	$a2, $a0, $a2
+1:
+	ld.d	$t0, $a0, 0
+	ld.d	$t1, $a0, 8
+	ld.d	$t2, $a0, 16
+	ld.d	$t3, $a0, 24
+	ld.d	$t4, $a0, 32
+	ld.d	$t5, $a0, 40
+	ld.d	$t6, $a0, 48
+	ld.d	$t7, $a0, 56
+	addi.d	$a0, $a0, 64
+	st.d	$t0, $a1, 0
+	st.d	$t1, $a1, 8
+	st.d	$t2, $a1, 16
+	st.d	$t3, $a1, 24
+	st.d	$t4, $a1, 32
+	st.d	$t5, $a1, 40
+	st.d	$t6, $a1, 48
+	st.d	$t7, $a1, 56
+	addi.d	$a1, $a1, 64
+	bne	$a0, $a2, 1b
+	jr	$ra
+END(pagecopy)

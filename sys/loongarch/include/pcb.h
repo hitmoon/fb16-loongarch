@@ -47,10 +47,9 @@ struct pcb {
 #define pcb_s s
 #define pcb_ra ra
 #define pcb_sp sp
-	uint64_t	fa[8];
-	uint64_t	ft[16];
-	uint64_t	fs[8];
+	uint64_t	pcb_vregs[32][4] __aligned(32);
 	uint64_t	pcb_fcsr0;
+	uint64_t	pcb_fcc;
 	uint64_t	pcb_a0;
 	uint64_t pcb_fpflags;
 #define	PCB_FP_STARTED	0x1

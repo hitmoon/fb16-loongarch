@@ -179,10 +179,10 @@
 #define	pa_index(pa)		((pa) >> L2_SHIFT)
 #define	pa_to_pvh(pa)		(&pv_table[pa_index(pa)])
 
-#define	NPV_LIST_LOCKS	MAXCPU
+#define	NPV_LIST_LOCKS	(MAXCPU * 4)
 
 #define	PHYS_TO_PV_LIST_LOCK(pa)	\
-			(&pv_list_locks[pa_index(pa) % NPV_LIST_LOCKS])
+			(&pv_list_locks[pa_index(pa) % NPV_LIST_LOCKS].lock)
 
 #define	CHANGE_PV_LIST_LOCK_TO_PHYS(lockp, pa)	do {	\
 	struct rwlock **_lockp = (lockp);		\
@@ -253,8 +253,6 @@ CTASSERT(VM_EARLY_DTB_ADDRESS <
     (VM_MAX_KERNEL_ADDRESS - PMAP_MAPDEV_EARLY_SIZE));
 #endif
 
-static struct rwlock_padalign pvh_global_lock;
-
 static int __read_frequently superpages_enabled = 1;
 SYSCTL_INT(_vm_pmap, OID_AUTO, superpages_enabled,
     CTLFLAG_RDTUN, &superpages_enabled, 0,
@@ -307,7 +305,9 @@ SYSCTL_COUNTER_U64(_vm_pmap_l1, OID_AUTO, demotions, CTLFLAG_RD,
  */
 static TAILQ_HEAD(pch, pv_chunk) pv_chunks = TAILQ_HEAD_INITIALIZER(pv_chunks);
 static struct mtx pv_chunks_mutex;
-static struct rwlock pv_list_locks[NPV_LIST_LOCKS];
+static struct {
+	struct rwlock	lock;
+} __aligned(CACHE_LINE_SIZE) pv_list_locks[NPV_LIST_LOCKS];
 static struct md_page *pv_table;
 static struct md_page pv_dummy;
 
@@ -350,6 +350,7 @@ static int pmap_unuse_pt(pmap_t, vm_offset_t, pd_entry_t, struct spglist *);
 static int pmap_change_attr_locked(void *va, vm_size_t size, int mode);
 
 static pd_entry_t invalid_pgd_table; /* fwd decl: defined and set below */
+static pmap_t vmspace0_pmap;
 
 #ifdef INVARIANTS
 /*
@@ -504,7 +505,8 @@ pmap_init_pd(pd_entry_t *pd)
 	int i;
 
 	for (i = 0; i < Ln_ENTRIES; i++)
-		pmap_store(&pd[i], invalid_pmd_table);
+		pd[i] = invalid_pmd_table;
+	c_sync();
 }
 
 /*
@@ -550,20 +552,6 @@ set_pgd_asid(uint32_t asid, vm_offset_t pgdl)
     : [asid_reg] "i" (LOONGARCH_CSR_ASID), [pgdl_reg] "i" (LOONGARCH_CSR_PGDL)
     : "memory"
     );
-}
-
-static __inline void
-pagecopy(void *s, void *d)
-{
-
-	memcpy(d, s, PAGE_SIZE);
-}
-
-static __inline void
-pagezero(void *p)
-{
-
-	bzero(p, PAGE_SIZE);
 }
 
 #define	pmap_l0_index(va)	(((va) >> L0_SHIFT) & L0_ADDR_MASK)
@@ -931,8 +919,6 @@ pmap_bootstrap(vm_offset_t pgd, vm_paddr_t kernstart, vm_size_t kernlen)
 	TAILQ_INIT(&kernel_pmap->pm_pvchunk);
 	vm_radix_init(&kernel_pmap->pm_root);
 
-	rw_init(&pvh_global_lock, "pmap pv global");
-
 	/*
 	 * Set the current CPU as active in the kernel pmap. Secondary cores
 	 * will add themselves later in init_secondary().
@@ -1056,7 +1042,7 @@ pmap_init(void)
 	 * Initialize the pool of pv list locks.
 	 */
 	for (i = 0; i < NPV_LIST_LOCKS; i++)
-		rw_init(&pv_list_locks[i], "pmap pv list");
+		rw_init(&pv_list_locks[i].lock, "pmap pv list");
 
 	/*
 	 * Calculate the size of the pv head table for superpages.
@@ -1738,6 +1724,7 @@ pmap_pinit0(pmap_t pmap)
 	CPU_ZERO(&pmap->pm_active);
 	TAILQ_INIT(&pmap->pm_pvchunk);
 	vm_radix_init(&pmap->pm_root);
+	vmspace0_pmap = pmap;
 	pmap_activate_boot(pmap);
 }
 
@@ -1747,8 +1734,7 @@ pmap_pinit(pmap_t pmap)
 	vm_paddr_t topphys;
 	vm_page_t mtop;
 
-	mtop = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_ZERO |
-	    VM_ALLOC_WAITOK);
+	mtop = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_WAITOK);
 
 	topphys = VM_PAGE_TO_PHYS(mtop);
 	pmap->pm_top = (pd_entry_t *)PHYS_TO_DMAP(topphys);
@@ -1792,16 +1778,16 @@ _pmap_alloc_l3(pmap_t pmap, vm_pindex_t ptepindex, struct rwlock **lockp)
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 
 	/*
-	 * Allocate a page table page.
+	 * Allocate a page table page.  Non-leaf directory pages are fully
+	 * overwritten by pmap_init_pd() below and need not be pre-zeroed.
 	 */
-	m = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_ZERO);
+	m = vm_page_alloc_noobj(VM_ALLOC_WIRED |
+	    (ptepindex < NUL2E ? VM_ALLOC_ZERO : 0));
 	if (m == NULL) {
 		if (lockp != NULL) {
 			RELEASE_PV_LIST_LOCK(lockp);
 			PMAP_UNLOCK(pmap);
-			rw_runlock(&pvh_global_lock);
 			vm_wait(NULL);
-			rw_rlock(&pvh_global_lock);
 			PMAP_LOCK(pmap);
 		}
 
@@ -2047,6 +2033,16 @@ pmap_release(pmap_t pmap)
 	KASSERT(pmap->pm_stats.resident_count == 0,
 	    ("pmap_release: pmap resident count %ld != 0",
 	    pmap->pm_stats.resident_count));
+	if (!CPU_EMPTY(&pmap->pm_active)) {
+#ifdef SMP
+		smp_targeted_tlb_shootdown(pmap, 0, 0, LA_TLB_OP_RELEASE);
+#else
+		register_t intr = intr_disable();
+
+		pmap_deactivate_lazy(pmap, 0);
+		intr_restore(intr);
+#endif
+	}
 	KASSERT(CPU_EMPTY(&pmap->pm_active),
 	    ("releasing active pmap %p", pmap));
 
@@ -2099,7 +2095,7 @@ pmap_growkernel_nopanic(vm_offset_t addr)
 		if (!pmap_pud_valid(l1)) {
 			/* We need a new PDP entry */
 			nkpg = vm_page_alloc_noobj(VM_ALLOC_INTERRUPT |
-			    VM_ALLOC_NOFREE | VM_ALLOC_WIRED | VM_ALLOC_ZERO);
+			    VM_ALLOC_NOFREE | VM_ALLOC_WIRED);
 			if (nkpg == NULL)
 				return (KERN_RESOURCE_SHORTAGE);
 
@@ -2222,7 +2218,6 @@ free_pv_entry(pmap_t pmap, pv_entry_t pv)
 	struct pv_chunk *pc;
 	int idx, field, bit;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	PV_STAT(atomic_add_long(&pv_entry_frees, 1));
 	PV_STAT(atomic_add_int(&pv_entry_spare, 1));
@@ -2278,7 +2273,6 @@ get_pv_entry(pmap_t pmap, struct rwlock **lockp)
 	struct pv_chunk *pc;
 	vm_page_t m;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	PV_STAT(atomic_add_long(&pv_entry_allocs, 1));
 retry:
@@ -2348,7 +2342,6 @@ reserve_pv_entries(pmap_t pmap, int needed, struct rwlock **lockp)
 	int avail, free;
 	bool reclaimed;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	KASSERT(lockp != NULL, ("reserve_pv_entries: lockp is NULL"));
 
@@ -2416,7 +2409,6 @@ pmap_pvh_remove(struct md_page *pvh, pmap_t pmap, vm_offset_t va)
 {
 	pv_entry_t pv;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	TAILQ_FOREACH(pv, &pvh->pv_list, pv_next) {
 		if (pmap == PV_PMAP(pv) && va == pv->pv_va) {
 			TAILQ_REMOVE(&pvh->pv_list, pv, pv_next);
@@ -2453,7 +2445,6 @@ pmap_try_insert_pv_entry(pmap_t pmap, vm_offset_t va, vm_page_t m,
 {
 	pv_entry_t pv;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	/* Pass NULL instead of the lock pointer to disable reclamation. */
 	if ((pv = get_pv_entry(pmap, NULL)) != NULL) {
@@ -2482,7 +2473,6 @@ pmap_pv_demote_l2(pmap_t pmap, vm_offset_t va, vm_paddr_t pa,
 	vm_offset_t va_last;
 	int bit, field;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	CHANGE_PV_LIST_LOCK_TO_PHYS(lockp, pa);
 
@@ -2542,7 +2532,7 @@ pmap_pv_promote_l2(pmap_t pmap, vm_offset_t va, vm_paddr_t pa,
 	vm_page_t m;
 	vm_offset_t va_last;
 
-	rw_assert(&pvh_global_lock, RA_LOCKED);
+	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	KASSERT((pa & L2_OFFSET) == 0,
 	    ("pmap_pv_promote_l2: misaligned pa %#lx", pa));
 
@@ -2584,7 +2574,7 @@ pmap_pv_insert_l2(pmap_t pmap, vm_offset_t va, pd_entry_t l2e, u_int flags,
 	    NULL : lockp)) == NULL)
 		return (false);
 	pv->pv_va = va;
-	pa = PTE_TO_PHYS(l2e);
+	pa = L2PTE_TO_PHYS(l2e);
 	CHANGE_PV_LIST_LOCK_TO_PHYS(lockp, pa);
 	pvh = pa_to_pvh(pa);
 	TAILQ_INSERT_TAIL(&pvh->pv_list, pv, pv_next);
@@ -2752,6 +2742,25 @@ pmap_remove_l3(pmap_t pmap, pt_entry_t *l3, vm_offset_t va,
 }
 
 /*
+ * Flush accumulated TLB invalidations for [sva, eva) across nflush entries,
+ * coalescing large user-pmap batches into a single whole-ASID flush.
+ */
+static __inline void
+pmap_invalidate_flush(pmap_t pmap, vm_offset_t sva, vm_offset_t eva, int nflush)
+{
+
+	if (nflush == 1)
+		pmap_invalidate_page(pmap, sva);
+	else if (nflush > 1) {
+		if (pmap != kernel_pmap && pmap_tlb_ipi_threshold > 0 &&
+		    nflush >= pmap_tlb_ipi_threshold)
+			pmap_invalidate_all(pmap);
+		else
+			pmap_invalidate_range(pmap, sva, eva);
+	}
+}
+
+/*
  *	Remove the given range of addresses from the specified map.
  *
  *	It is assumed that the start and end are properly
@@ -2775,7 +2784,6 @@ pmap_remove(pmap_t pmap, vm_offset_t sva, vm_offset_t eva)
 
 	SLIST_INIT(&free);
 
-	rw_rlock(&pvh_global_lock);
 	PMAP_LOCK(pmap);
 
 	lock = NULL;
@@ -2851,18 +2859,9 @@ pmap_remove(pmap_t pmap, vm_offset_t sva, vm_offset_t eva)
 			}
 		}
 	}
-	if (nflush == 1)
-		pmap_invalidate_page(pmap, flush_sva);
-	else if (nflush > 1) {
-		if (pmap != kernel_pmap && pmap_tlb_ipi_threshold > 0 &&
-		    nflush >= pmap_tlb_ipi_threshold)
-			pmap_invalidate_all(pmap);
-		else
-			pmap_invalidate_range(pmap, flush_sva, flush_eva);
-	}
+	pmap_invalidate_flush(pmap, flush_sva, flush_eva, nflush);
 	if (lock != NULL)
 		rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 	PMAP_UNLOCK(pmap);
 	vm_page_free_pages_toq(&free, false);
 }
@@ -2885,30 +2884,56 @@ pmap_remove_all(vm_page_t m)
 {
 	struct spglist free;
 	struct md_page *pvh;
+	struct rwlock *lock;
 	pmap_t pmap;
 	pt_entry_t *l3, l3e;
 	pd_entry_t *l2, l2e __diagused;
 	pv_entry_t pv;
 	vm_offset_t va;
+	int md_gen, pvh_gen;
 
 	KASSERT((m->oflags & VPO_UNMANAGED) == 0,
 	    ("pmap_remove_all: page %p is not managed", m));
 	SLIST_INIT(&free);
+	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
 	pvh = (m->flags & PG_FICTITIOUS) != 0 ? &pv_dummy :
 	    pa_to_pvh(VM_PAGE_TO_PHYS(m));
 
-	rw_wlock(&pvh_global_lock);
+	rw_wlock(lock);
+retry:
 	while ((pv = TAILQ_FIRST(&pvh->pv_list)) != NULL) {
 		pmap = PV_PMAP(pv);
-		PMAP_LOCK(pmap);
+		if (!PMAP_TRYLOCK(pmap)) {
+			pvh_gen = pvh->pv_gen;
+			rw_wunlock(lock);
+			PMAP_LOCK(pmap);
+			rw_wlock(lock);
+			if (pvh_gen != pvh->pv_gen) {
+				PMAP_UNLOCK(pmap);
+				goto retry;
+			}
+		}
 		va = pv->pv_va;
 		l2 = pmap_l2(pmap, va);
-		(void)pmap_demote_l2(pmap, l2, va);
+		(void)pmap_demote_l2_locked(pmap, l2, va, &lock);
+		KASSERT(lock == VM_PAGE_TO_PV_LIST_LOCK(m),
+		    ("inconsistent pv lock %p %p for page %p",
+		    lock, VM_PAGE_TO_PV_LIST_LOCK(m), m));
 		PMAP_UNLOCK(pmap);
 	}
 	while ((pv = TAILQ_FIRST(&m->md.pv_list)) != NULL) {
 		pmap = PV_PMAP(pv);
-		PMAP_LOCK(pmap);
+		if (!PMAP_TRYLOCK(pmap)) {
+			pvh_gen = pvh->pv_gen;
+			md_gen = m->md.pv_gen;
+			rw_wunlock(lock);
+			PMAP_LOCK(pmap);
+			rw_wlock(lock);
+			if (pvh_gen != pvh->pv_gen || md_gen != m->md.pv_gen) {
+				PMAP_UNLOCK(pmap);
+				goto retry;
+			}
+		}
 		pmap_resident_count_dec(pmap, 1);
 		l2 = pmap_l2(pmap, pv->pv_va);
 		KASSERT(l2 != NULL, ("pmap_remove_all: no l2 table found"));
@@ -2937,7 +2962,7 @@ pmap_remove_all(vm_page_t m)
 		PMAP_UNLOCK(pmap);
 	}
 	vm_page_aflag_clear(m, PGA_WRITEABLE);
-	rw_wunlock(&pvh_global_lock);
+	rw_wunlock(lock);
 	vm_page_free_pages_toq(&free, false);
 }
 
@@ -2952,8 +2977,8 @@ pmap_protect(pmap_t pmap, vm_offset_t sva, vm_offset_t eva, vm_prot_t prot)
 	pt_entry_t *l3, l3e, mask, setmask;
 	vm_page_t m, mt;
 	vm_paddr_t pa;
-	vm_offset_t va_next;
-	bool anychanged, pv_lists_locked;
+	vm_offset_t flush_sva, flush_eva, va_next;
+	int nflush;
 
 	if ((prot & VM_PROT_READ) == VM_PROT_NONE) {
 		pmap_remove(pmap, sva, eva);
@@ -2964,8 +2989,8 @@ pmap_protect(pmap_t pmap, vm_offset_t sva, vm_offset_t eva, vm_prot_t prot)
 	    (VM_PROT_WRITE | VM_PROT_EXECUTE))
 		return;
 
-	anychanged = false;
-	pv_lists_locked = false;
+	flush_sva = flush_eva = 0;
+	nflush = 0;
 	mask = 0;
 	setmask = 0;
 	if ((prot & VM_PROT_WRITE) == 0)
@@ -2974,7 +2999,6 @@ pmap_protect(pmap_t pmap, vm_offset_t sva, vm_offset_t eva, vm_prot_t prot)
 		setmask |= PTE_NX;
 	else
 		mask |= PTE_NX;
-resume:
 	PMAP_LOCK(pmap);
 	for (; sva < eva; sva = va_next) {
 		l0 = pmap_l0(pmap, sva);
@@ -3016,20 +3040,12 @@ retryl2:
 				if (!pmap_cmpset(l2, &l2e,
 				    (l2e & ~mask) | setmask))
 					goto retryl2;
-				anychanged = true;
+				if (nflush == 0)
+					flush_sva = sva;
+				flush_eva = va_next;
+				nflush += Ln_ENTRIES;
 				continue;
 			} else {
-				if (!pv_lists_locked) {
-					pv_lists_locked = true;
-					if (!rw_try_rlock(&pvh_global_lock)) {
-						if (anychanged)
-							pmap_invalidate_all(
-							    pmap);
-						PMAP_UNLOCK(pmap);
-						rw_rlock(&pvh_global_lock);
-						goto resume;
-					}
-				}
 				if (!pmap_demote_l2(pmap, l2, sva)) {
 					/*
 					 * The large page mapping was destroyed.
@@ -3056,27 +3072,27 @@ retryl3:
 			}
 			if (!pmap_cmpset(l3, &l3e, (l3e & ~mask) | setmask))
 				goto retryl3;
-			anychanged = true;
+			if (nflush == 0)
+				flush_sva = sva;
+			flush_eva = sva + L3_SIZE;
+			nflush++;
 		}
 	}
-	if (anychanged)
-		pmap_invalidate_all(pmap);
-	if (pv_lists_locked)
-		rw_runlock(&pvh_global_lock);
+	pmap_invalidate_flush(pmap, flush_sva, flush_eva, nflush);
 	PMAP_UNLOCK(pmap);
 }
 
 /*
  * Install the leaf PTE for va directly into the TLB, bypassing the hardware
  * page walker.
- * Most callers (pmap_enter, pmap_fault) hold PMAP_LOCK.  pmap_kenter and
- * pmap_qenter do not; they rely on the caller guaranteeing exclusive access
- * to the VA range being mapped.
+ * Most callers (pmap_enter, pmap_fault slow path) hold PMAP_LOCK; the
+ * lockless pmap_fault() fast path and pmap_kenter/pmap_qenter may also
+ * invoke it with interrupts disabled on a CPU active in pmap.
  */
 bool
 pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 {
-	pd_entry_t *leaf;
+	pd_entry_t *l1, *l2, *leaf, l0e, l1e, l2e;
 	pt_entry_t elo0, elo1;
 	uint64_t ehi, idx, ps;
 	register_t flags;
@@ -3096,7 +3112,7 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 	}
 
 	/*
-	 * Walk to the faulting leaf and validate IT.
+	 * Single-pass walk to the faulting leaf and validate IT.
 	 *
 	 * For a 4KB mapping, an odd-page fault frequently has the even partner
 	 * unmapped; validating the partner would make us return without
@@ -3111,12 +3127,17 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 	 * converted huge PTE and ELO1 is ELO0 plus half the huge page.
 	 */
 	huge = false;
-	leaf = pmap_l1(pmap, va);
-	if (leaf != NULL && (elo0 = pmap_load(leaf)) != invalid_pud_table &&
-	    (elo0 & PTE_HUGE) != 0) {
+	l0e = pmap_load(pmap_l0(pmap, va));
+	if (l0e == invalid_pgd_table || (l0e & PTE_HUGE) != 0)
+		goto out;
+	l1 = (pd_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(l0e));
+	l1e = pmap_load(&l1[pmap_l1_index(va)]);
+	if (l1e == invalid_pud_table)
+		goto out;
+	if ((l1e & PTE_HUGE) != 0) {
 		huge = true;
 		ps = L1_SHIFT - 1;
-		elo0 &= ~PTE_HUGE;
+		elo0 = l1e & ~PTE_HUGE;
 		if ((elo0 & PTE_HUGE_G) != 0) {
 			elo0 &= ~PTE_HUGE_G;
 			elo0 |= PTE_G;
@@ -3126,13 +3147,14 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 		    ("%s: unaligned 1GB PTE %#lx", __func__,
 		    (unsigned long)elo0));
 	} else {
-		leaf = pmap_l2(pmap, va);
-		if (leaf == NULL || (elo0 = pmap_load(leaf)) == invalid_pmd_table)
+		l2 = (pd_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(l1e));
+		l2e = pmap_load(&l2[pmap_l2_index(va)]);
+		if (l2e == invalid_pmd_table)
 			goto out;
-		if ((elo0 & PTE_HUGE) != 0) {
+		if ((l2e & PTE_HUGE) != 0) {
 			huge = true;
 			ps = L2_SHIFT - 1;
-			elo0 &= ~PTE_HUGE;
+			elo0 = l2e & ~PTE_HUGE;
 			if ((elo0 & PTE_HUGE_G) != 0) {
 				elo0 &= ~PTE_HUGE_G;
 				elo0 |= PTE_G;
@@ -3142,8 +3164,9 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 			    ("%s: unaligned 2MB PTE %#lx", __func__,
 			    (unsigned long)elo0));
 		} else {
-			leaf = pmap_l3(pmap, va);
-			if (leaf == NULL || !pmap_pte_valid(leaf))
+			leaf = (pt_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(l2e));
+			leaf = &leaf[pmap_l3_index(va)];
+			if ((pmap_load(leaf) & PTE_P) == 0)
 				goto out;
 			ps = L3_SHIFT;
 			if ((va & L3_SIZE) != 0)
@@ -3249,11 +3272,74 @@ out:
 int
 pmap_fault(pmap_t pmap, vm_offset_t va, vm_prot_t ftype)
 {
-	pd_entry_t *l1, *l2, l2e;
+	pd_entry_t *l1, *l2, l0e, l1e, l2e;
 	pt_entry_t bits, *pte, oldpte;
+	register_t flags;
 	int rv;
 
 	KASSERT(VIRT_IS_VALID(va), ("pmap_fault: invalid va %#lx", va));
+
+	bits = PTE_A;
+	if (ftype == VM_PROT_WRITE)
+		bits |= PTE_D;
+
+	/*
+	 * Lock-free fast path for spurious faults (concurrent SMP access or
+	 * speculative/stale TLB misses) where PTE_A/PTE_D are already set.
+	 * Disabling interrupts keeps this CPU active in pmap and blocks any
+	 * remote TLB shootdown tear-down from completing across the check
+	 * and pmap_update_tlb().
+	 */
+	flags = intr_disable();
+	if (pmap == kernel_pmap || pmap == PCPU_GET(curpmap)) {
+		l0e = pmap_load(pmap_l0(pmap, va));
+		if (l0e == invalid_pgd_table || (l0e & PTE_HUGE) != 0) {
+			intr_restore(flags);
+			return (0);
+		}
+		l1 = (pd_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(l0e));
+		l1e = pmap_load(&l1[pmap_l1_index(va)]);
+		if (l1e == invalid_pud_table) {
+			intr_restore(flags);
+			return (0);
+		}
+		if ((l1e & PTE_HUGE) != 0) {
+			oldpte = l1e;
+		} else {
+			l2 = (pd_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(l1e));
+			l2e = pmap_load(&l2[pmap_l2_index(va)]);
+			if (l2e == invalid_pmd_table) {
+				intr_restore(flags);
+				return (0);
+			}
+			if ((l2e & PTE_HUGE) != 0) {
+				oldpte = l2e;
+			} else {
+				pte = (pt_entry_t *)PHYS_TO_DMAP(
+				    PTE_TO_PHYS(l2e));
+				oldpte = pmap_load(&pte[pmap_l3_index(va)]);
+				if ((oldpte & PTE_P) == 0) {
+					intr_restore(flags);
+					return (0);
+				}
+			}
+		}
+		if ((pmap != kernel_pmap && (oldpte & PTE_U) == 0) ||
+		    (ftype == VM_PROT_WRITE && (oldpte & PTE_W) == 0) ||
+		    (ftype == VM_PROT_EXECUTE && (oldpte & PTE_NX) == PTE_NX) ||
+		    (ftype == VM_PROT_READ && (oldpte & PTE_NR) == PTE_NR)) {
+			intr_restore(flags);
+			return (0);
+		}
+		if ((oldpte & bits) == bits) {
+			rv = pmap_update_tlb(pmap, va) ? 1 : 0;
+			intr_restore(flags);
+			if (rv != 0 && (ftype & VM_PROT_EXECUTE) != 0)
+				pmap_sync_icache(pmap, va, PAGE_SIZE);
+			return (rv);
+		}
+	}
+	intr_restore(flags);
 
 	rv = 0;
 	PMAP_LOCK(pmap);
@@ -3285,10 +3371,6 @@ pmap_fault(pmap_t pmap, vm_offset_t va, vm_prot_t ftype)
 	    (ftype == VM_PROT_READ && (oldpte & PTE_NR) == PTE_NR))
 		goto done;
 
-	bits = PTE_A;
-	if (ftype == VM_PROT_WRITE)
-		bits |= PTE_D;
-
 	/*
 	 * Spurious faults can occur if the implementation caches invalid
 	 * entries in the TLB, or if simultaneous accesses on multiple CPUs
@@ -3308,7 +3390,7 @@ done:
 	 * PMAP lock to avoid deadlock with remote CPUs that may be
 	 * spinning on PV list locks with interrupts disabled.
 	 */
-	if (ftype & VM_PROT_EXECUTE)
+	if (rv != 0 && (ftype & VM_PROT_EXECUTE) != 0)
 		pmap_sync_icache(pmap, va, PAGE_SIZE);
 	return (rv);
 }
@@ -3709,7 +3791,6 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 
 	lock = NULL;
 	mpte = NULL;
-	rw_rlock(&pvh_global_lock);
 	PMAP_LOCK(pmap);
 	if (psind == 1) {
 		/* Assert the required virtual and physical alignment. */
@@ -3743,7 +3824,6 @@ retry:
 			CTR0(KTR_PMAP, "pmap_enter: mpte == NULL");
 			if (lock != NULL)
 				rw_wunlock(lock);
-			rw_runlock(&pvh_global_lock);
 			PMAP_UNLOCK(pmap);
 			return (KERN_RESOURCE_SHORTAGE);
 		}
@@ -3900,7 +3980,6 @@ validate:
 out:
 	if (lock != NULL)
 		rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 
 	/*
 	 * Install the TLB entry while holding PMAP_LOCK.  If this runs
@@ -4200,7 +4279,6 @@ pmap_enter_object(pmap_t pmap, vm_offset_t start, vm_offset_t end,
 	    m_start->pindex + atop(end - start));
 	m = vm_radix_iter_lookup(&pages, m_start->pindex);
 	lock = NULL;
-	rw_rlock(&pvh_global_lock);
 	PMAP_LOCK(pmap);
 	while (m != NULL) {
 		va = start + ptoa(m->pindex - m_start->pindex);
@@ -4217,7 +4295,6 @@ pmap_enter_object(pmap_t pmap, vm_offset_t start, vm_offset_t end,
 	}
 	if (lock != NULL)
 		rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 	PMAP_UNLOCK(pmap);
 }
 
@@ -4236,12 +4313,10 @@ pmap_enter_quick(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot)
 	struct rwlock *lock;
 
 	lock = NULL;
-	rw_rlock(&pvh_global_lock);
 	PMAP_LOCK(pmap);
 	(void)pmap_enter_quick_locked(pmap, va, m, prot, NULL, &lock);
 	if (lock != NULL)
 		rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 	PMAP_UNLOCK(pmap);
 	if (prot & VM_PROT_EXECUTE)
 		pmap_sync_icache(pmap, va, PAGE_SIZE);
@@ -4259,7 +4334,6 @@ pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va, vm_page_t m,
 	    (m->oflags & VPO_UNMANAGED) != 0,
 	    ("pmap_enter_quick_locked: managed mapping within the "
 	    "clean submap"));
-	rw_assert(&pvh_global_lock, RA_LOCKED);
 	PMAP_LOCK_ASSERT(pmap, MA_OWNED);
 	l2 = NULL;
 
@@ -4406,10 +4480,7 @@ pmap_unwire(pmap_t pmap, vm_offset_t sva, vm_offset_t eva)
 	vm_offset_t va_next;
 	pd_entry_t *l0, *l1, *l2, l2e;
 	pt_entry_t *l3, l3e;
-	bool pv_lists_locked;
 
-	pv_lists_locked = false;
-retry:
 	PMAP_LOCK(pmap);
 	for (; sva < eva; sva = va_next) {
 
@@ -4446,15 +4517,6 @@ retry:
 				pmap->pm_stats.wired_count -= L2_SIZE / PAGE_SIZE;
 				continue;
 			} else {
-				if (!pv_lists_locked) {
-					pv_lists_locked = true;
-					if (!rw_try_rlock(&pvh_global_lock)) {
-						PMAP_UNLOCK(pmap);
-						rw_rlock(&pvh_global_lock);
-						/* Repeat sva. */
-						goto retry;
-					}
-				}
 				if (!pmap_demote_l2(pmap, l2, sva))
 					panic("pmap_unwire: demotion failed");
 			}
@@ -4480,8 +4542,6 @@ retry:
 			pmap->pm_stats.wired_count--;
 		}
 	}
-	if (pv_lists_locked)
-		rw_runlock(&pvh_global_lock);
 	PMAP_UNLOCK(pmap);
 }
 
@@ -4497,7 +4557,143 @@ void
 pmap_copy(pmap_t dst_pmap, pmap_t src_pmap, vm_offset_t dst_addr, vm_size_t len,
     vm_offset_t src_addr)
 {
+	struct rwlock *lock;
+	pd_entry_t *dst_l2, *l0, *l1, *l2, srcptepaddr;
+	pt_entry_t *dst_pte, ptetemp, *src_pte;
+	vm_offset_t addr, end_addr, va_next;
+	vm_page_t dst_l2pg, dstmpte, srcmpte;
 
+	if (dst_addr != src_addr)
+		return;
+	end_addr = src_addr + len;
+	lock = NULL;
+	if (dst_pmap < src_pmap) {
+		PMAP_LOCK(dst_pmap);
+		PMAP_LOCK(src_pmap);
+	} else {
+		PMAP_LOCK(src_pmap);
+		PMAP_LOCK(dst_pmap);
+	}
+	for (addr = src_addr; addr < end_addr; addr = va_next) {
+		l0 = pmap_l0(src_pmap, addr);
+		if (!pmap_pgd_valid(l0)) {
+			va_next = (addr + L0_SIZE) & ~L0_OFFSET;
+			if (va_next < addr)
+				va_next = end_addr;
+			continue;
+		}
+
+		va_next = (addr + L1_SIZE) & ~L1_OFFSET;
+		if (va_next < addr)
+			va_next = end_addr;
+		l1 = pmap_l0_to_l1(l0, addr);
+		if (!pmap_pud_valid(l1))
+			continue;
+		KASSERT((pmap_pud_entry(l1) & PTE_HUGE) == 0,
+		    ("pmap_copy: unexpected 1G user superpage at %#lx", addr));
+
+		va_next = (addr + L2_SIZE) & ~L2_OFFSET;
+		if (va_next < addr)
+			va_next = end_addr;
+		l2 = pmap_l1_to_l2(l1, addr);
+		if (!pmap_pmd_valid(l2))
+			continue;
+		srcptepaddr = pmap_pmd_entry(l2);
+		if ((srcptepaddr & PTE_HUGE) != 0) {
+			/*
+			 * We can only virtual copy whole superpages.
+			 */
+			if ((addr & L2_OFFSET) != 0 ||
+			    addr + L2_SIZE > end_addr)
+				continue;
+			dst_l2pg = pmap_alloc_l2(dst_pmap, addr, NULL);
+			if (dst_l2pg == NULL)
+				break;
+			dst_l2 = (pd_entry_t *)VM_PAGE_TO_DMAP(dst_l2pg);
+			dst_l2 = &dst_l2[pmap_l2_index(addr)];
+			if (!pmap_pmd_valid(dst_l2) &&
+			    ((srcptepaddr & PTE_SW_MANAGED) == 0 ||
+			    pmap_pv_insert_l2(dst_pmap, addr, srcptepaddr,
+			    PMAP_ENTER_NORECLAIM, &lock))) {
+				/*
+				 * Leave PTE_D intact because managed writable
+				 * superpage mappings are required to be dirty.
+				 * Preserve PTE_V (PTE_A) so hardware TLB refill
+				 * serves child reads/execs without faulting.
+				 */
+				srcptepaddr &= ~PTE_SW_WIRED;
+				pmap_store(dst_l2, srcptepaddr);
+				pmap_resident_count_inc(dst_pmap,
+				    L2_SIZE / PAGE_SIZE);
+				atomic_add_long(&pmap_l2_mappings, 1);
+			} else
+				pmap_abort_ptp(dst_pmap, addr, dst_l2pg);
+			continue;
+		}
+		srcmpte = PTE_TO_VM_PAGE(srcptepaddr);
+		KASSERT(srcmpte->ref_count > 0,
+		    ("pmap_copy: source page table page is unused"));
+		if (va_next > end_addr)
+			va_next = end_addr;
+		src_pte = (pt_entry_t *)PHYS_TO_DMAP(PTE_TO_PHYS(srcptepaddr));
+		src_pte = &src_pte[pmap_l3_index(addr)];
+		dstmpte = NULL;
+		for (; addr < va_next; addr += PAGE_SIZE, src_pte++) {
+			ptetemp = pmap_pte_entry(src_pte);
+
+			/*
+			 * We only virtual copy present managed pages.
+			 */
+			if ((ptetemp & (PTE_P | PTE_SW_MANAGED)) !=
+			    (PTE_P | PTE_SW_MANAGED))
+				continue;
+
+			if (dstmpte != NULL) {
+				KASSERT(dstmpte->pindex == pmap_l2_pindex(addr),
+				    ("dstmpte pindex/addr mismatch"));
+				dstmpte->ref_count++;
+			} else {
+				dst_l2 = pmap_l2(dst_pmap, addr);
+				if (dst_l2 != NULL && pmap_pmd_valid(dst_l2)) {
+					if ((pmap_pmd_entry(dst_l2) &
+					    PTE_HUGE) != 0)
+						goto out;
+					dstmpte = PTE_TO_VM_PAGE(
+					    pmap_pmd_entry(dst_l2));
+					dstmpte->ref_count++;
+				} else if ((dstmpte = _pmap_alloc_l3(dst_pmap,
+				    pmap_l2_pindex(addr), NULL)) == NULL)
+					goto out;
+			}
+			dst_pte = (pt_entry_t *)VM_PAGE_TO_DMAP(dstmpte);
+			dst_pte = &dst_pte[pmap_l3_index(addr)];
+			if (!pmap_pte_valid(dst_pte) &&
+			    pmap_try_insert_pv_entry(dst_pmap, addr,
+			    PTE_TO_VM_PAGE(ptetemp), &lock)) {
+				/*
+				 * Clear the wired and modified bits.  Keep
+				 * PTE_V (PTE_A) so hardware TLB refill serves
+				 * read/exec accesses in the child without a
+				 * pmap_fault() trap.
+				 */
+				atomic_store_64(dst_pte,
+				    ptetemp & ~(PTE_SW_WIRED | PTE_D));
+				pmap_resident_count_inc(dst_pmap, 1);
+			} else {
+				pmap_abort_ptp(dst_pmap, addr, dstmpte);
+				goto out;
+			}
+			/* Have we copied all of the valid mappings? */
+			if (dstmpte->ref_count >= srcmpte->ref_count)
+				break;
+		}
+	}
+out:
+	c_sync();
+	if (lock != NULL)
+		rw_wunlock(lock);
+	PMAP_UNLOCK(src_pmap);
+	PMAP_UNLOCK(dst_pmap);
 }
 
 /*
@@ -4613,7 +4809,6 @@ pmap_page_exists_quick(pmap_t pmap, vm_page_t m)
 	KASSERT((m->oflags & VPO_UNMANAGED) == 0,
 	    ("pmap_page_exists_quick: page %p is not managed", m));
 	rv = false;
-	rw_rlock(&pvh_global_lock);
 	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
 	rw_rlock(lock);
 	TAILQ_FOREACH(pv, &m->md.pv_list, pv_next) {
@@ -4638,7 +4833,6 @@ pmap_page_exists_quick(pmap_t pmap, vm_page_t m)
 		}
 	}
 	rw_runlock(lock);
-	rw_runlock(&pvh_global_lock);
 	return (rv);
 }
 
@@ -4661,7 +4855,6 @@ pmap_page_wired_mappings(vm_page_t m)
 
 	if ((m->oflags & VPO_UNMANAGED) != 0)
 		return (0);
-	rw_rlock(&pvh_global_lock);
 	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
 	rw_rlock(lock);
 restart:
@@ -4710,7 +4903,6 @@ restart:
 		}
 	}
 	rw_runlock(lock);
-	rw_runlock(&pvh_global_lock);
 	return (count);
 }
 
@@ -4829,7 +5021,6 @@ pmap_remove_pages(pmap_t pmap)
 	lock = NULL;
 
 	SLIST_INIT(&free);
-	rw_rlock(&pvh_global_lock);
 	PMAP_LOCK(pmap);
 	TAILQ_FOREACH_SAFE(pc, &pmap->pm_pvchunk, pc_list, npc) {
 		allfree = 1;
@@ -4928,7 +5119,6 @@ pmap_remove_pages(pmap_t pmap)
 	if (lock != NULL)
 		rw_wunlock(lock);
 	pmap_invalidate_all(pmap);
-	rw_runlock(&pvh_global_lock);
 	PMAP_UNLOCK(pmap);
 	vm_page_free_pages_toq(&free, false);
 }
@@ -4953,7 +5143,6 @@ pmap_page_test_mappings(vm_page_t m, bool accessed, bool modified)
 		mask |= PTE_A;
 
 	rv = false;
-	rw_rlock(&pvh_global_lock);
 	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
 	rw_rlock(lock);
 restart:
@@ -5003,7 +5192,6 @@ restart:
 	}
 out:
 	rw_runlock(lock);
-	rw_runlock(&pvh_global_lock);
 	return (rv);
 }
 
@@ -5093,7 +5281,6 @@ pmap_remove_write(vm_page_t m)
 	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
 	pvh = (m->flags & PG_FICTITIOUS) != 0 ? &pv_dummy :
 	    pa_to_pvh(VM_PAGE_TO_PHYS(m));
-	rw_rlock(&pvh_global_lock);
 retry_pv_loop:
 	rw_wlock(lock);
 	TAILQ_FOREACH_SAFE(pv, &pvh->pv_list, pv_next, next_pv) {
@@ -5148,9 +5335,8 @@ retry:
 		}
 		PMAP_UNLOCK(pmap);
 	}
-	rw_wunlock(lock);
 	vm_page_aflag_clear(m, PGA_WRITEABLE);
-	rw_runlock(&pvh_global_lock);
+	rw_wunlock(lock);
 }
 
 /*
@@ -5191,7 +5377,6 @@ pmap_ts_referenced(vm_page_t m)
 	pvh = (m->flags & PG_FICTITIOUS) != 0 ? &pv_dummy : pa_to_pvh(pa);
 
 	lock = PHYS_TO_PV_LIST_LOCK(pa);
-	rw_rlock(&pvh_global_lock);
 	rw_wlock(lock);
 retry:
 	not_cleared = 0;
@@ -5312,7 +5497,6 @@ small_mappings:
 	    not_cleared < PMAP_TS_REFERENCED_MAX);
 out:
 	rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 	vm_page_free_pages_toq(&free, false);
 	return (cleared + not_cleared);
 }
@@ -5352,7 +5536,6 @@ pmap_clear_modify(vm_page_t m)
 	pvh = (m->flags & PG_FICTITIOUS) != 0 ? &pv_dummy :
 	    pa_to_pvh(VM_PAGE_TO_PHYS(m));
 	lock = VM_PAGE_TO_PV_LIST_LOCK(m);
-	rw_rlock(&pvh_global_lock);
 	rw_wlock(lock);
 restart:
 	TAILQ_FOREACH_SAFE(pv, &pvh->pv_list, pv_next, next_pv) {
@@ -5410,7 +5593,6 @@ restart:
 		PMAP_UNLOCK(pmap);
 	}
 	rw_wunlock(lock);
-	rw_runlock(&pvh_global_lock);
 }
 
 void *
@@ -5742,7 +5924,24 @@ pmap_mincore(pmap_t pmap, vm_offset_t addr, vm_paddr_t *pap)
 }
 
 void
-pmap_activate_sw(struct thread *td)
+pmap_deactivate_lazy(pmap_t pmap, int cpuid)
+{
+
+	if (PCPU_GET(curpmap) != pmap)
+		return;
+
+	csr_write64(vmspace0_pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
+	PCPU_SET(curpmap, vmspace0_pmap);
+#ifdef SMP
+	mb();
+	CPU_CLR_ATOMIC(cpuid, &pmap->pm_active);
+#else
+	CPU_CLR(cpuid, &pmap->pm_active);
+#endif
+}
+
+static void
+pmap_activate_sw_int(struct thread *td, bool lazy)
 {
 	pmap_t oldpmap, pmap;
 	register_t intr;
@@ -5754,13 +5953,29 @@ pmap_activate_sw(struct thread *td)
 	intr = intr_disable();
 	oldpmap = PCPU_GET(curpmap);
 	pmap = vmspace_pmap(td->td_proc->p_vmspace);
-	if (pmap == oldpmap) {
+	if ((lazy && pmap == vmspace0_pmap) || pmap == oldpmap) {
 		la_watch_load(td);
 		intr_restore(intr);
 		return;
 	}
 
 	cpuid = PCPU_GET(cpuid);
+	if (pmap == vmspace0_pmap) {
+		csr_write64(vmspace0_pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
+		PCPU_SET(curpmap, vmspace0_pmap);
+		if (oldpmap != vmspace0_pmap) {
+#ifdef SMP
+			mb();
+			CPU_CLR_ATOMIC(cpuid, &oldpmap->pm_active);
+#else
+			CPU_CLR(cpuid, &oldpmap->pm_active);
+#endif
+		}
+		la_watch_load(td);
+		intr_restore(intr);
+		return;
+	}
+
 #ifdef SMP
 	CPU_SET_ATOMIC(cpuid, &pmap->pm_active);
 	/*
@@ -5837,12 +6052,14 @@ pmap_activate_sw(struct thread *td)
 	 * has switched away from oldpmap so pmap_release(oldpmap) cannot
 	 * free oldpmap->pm_top while hardware PTW can still reference it.
 	 */
+	if (oldpmap != vmspace0_pmap) {
 #ifdef SMP
-	mb();
-	CPU_CLR_ATOMIC(cpuid, &oldpmap->pm_active);
+		mb();
+		CPU_CLR_ATOMIC(cpuid, &oldpmap->pm_active);
 #else
-	CPU_CLR(cpuid, &oldpmap->pm_active);
+		CPU_CLR(cpuid, &oldpmap->pm_active);
 #endif
+	}
 
 	/*
 	 * Program the incoming thread's watchpoints now that the new pmap's
@@ -5855,11 +6072,18 @@ pmap_activate_sw(struct thread *td)
 }
 
 void
+pmap_activate_sw(struct thread *td)
+{
+
+	pmap_activate_sw_int(td, true);
+}
+
+void
 pmap_activate(struct thread *td)
 {
 
 	critical_enter();
-	pmap_activate_sw(td);
+	pmap_activate_sw_int(td, false);
 	critical_exit();
 }
 
@@ -5869,11 +6093,13 @@ pmap_activate_boot(pmap_t pmap)
 	u_int cpuid;
 
 	cpuid = PCPU_GET(cpuid);
+	if (pmap != vmspace0_pmap) {
 #ifdef SMP
-	CPU_SET_ATOMIC(cpuid, &pmap->pm_active);
+		CPU_SET_ATOMIC(cpuid, &pmap->pm_active);
 #else
-	CPU_SET(cpuid, &pmap->pm_active);
+		CPU_SET(cpuid, &pmap->pm_active);
 #endif
+	}
 	PCPU_SET(curpmap, pmap);
 	csr_write64(pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
 	csr_write64(pmap->pm_pgdh, LOONGARCH_CSR_PGDH);

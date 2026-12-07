@@ -118,12 +118,22 @@ ipi_selected(cpuset_t cpus, u_int ipi)
 {
 	int cpu;
 
+	if (CPU_EMPTY(&cpus))
+		return;
 	CTR1(KTR_SMP, "ipi_selected: ipi: %x", ipi);
 	CPU_FOREACH_ISSET(cpu, &cpus) {
 		CTR3(KTR_SMP, "%s: cpu: %d, ipi: %x\n",
-			__func__, cpu, ipi);
-		ipi_send(cpuid_to_pcpu[cpu], (uint32_t)ipi);
+		    __func__, cpu, ipi);
+		atomic_set_rel_32(&cpuid_to_pcpu[cpu]->pc_pending_ipis,
+		    (uint32_t)ipi);
 	}
+	/*
+	 * Ensure all pending_ipis stores are globally visible before
+	 * ringing any IOCSR doorbell.
+	 */
+	fence();
+	CPU_FOREACH_ISSET(cpu, &cpus)
+		ipi_write_action(cpuid_to_pcpu[cpu]->pc_cpuid, (uint32_t)ipi);
 }
 
 #endif /* SMP */
