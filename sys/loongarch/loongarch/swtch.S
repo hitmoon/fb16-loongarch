@@ -353,15 +353,90 @@ ENTRY(fork_trampoline)
 	ld.d	$t0, $sp, TF_PRMD
 	csrwr	$t0, LOONGARCH_CSR_PRMD
 
-	/* Restore EUEN if FPEN changed */
+	/* Restore EUEN if FPEN/LSXEN/LASXEN changed */
 	ld.d	$t1, $sp, TF_EUEN
 	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t0, $t0, CSR_EUEN_FPEN
-	andi	$t1, $t1, CSR_EUEN_FPEN
+	li.d	$t2, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	and	$t0, $t0, $t2
+	and	$t1, $t1, $t2
 	beq	$t0, $t1, 1f
 	ld.d	$t0, $sp, TF_EUEN
 	csrwr	$t0, LOONGARCH_CSR_EUEN
 1:
+	/* If FP/SIMD is not enabled in TF_EUEN, skip FP/vector restore. */
+	beqz	$t1, 3f
+
+	/* Restore FP registers. */
+	fld.d	$fa0, $sp, TF_FR0
+	fld.d	$fa1, $sp, TF_FR1
+	fld.d	$fa2, $sp, TF_FR2
+	fld.d	$fa3, $sp, TF_FR3
+	fld.d	$fa4, $sp, TF_FR4
+	fld.d	$fa5, $sp, TF_FR5
+	fld.d	$fa6, $sp, TF_FR6
+	fld.d	$fa7, $sp, TF_FR7
+	fld.d	$ft0, $sp, TF_FR8
+	fld.d	$ft1, $sp, TF_FR9
+	fld.d	$ft2, $sp, TF_FR10
+	fld.d	$ft3, $sp, TF_FR11
+	fld.d	$ft4, $sp, TF_FR12
+	fld.d	$ft5, $sp, TF_FR13
+	fld.d	$ft6, $sp, TF_FR14
+	fld.d	$ft7, $sp, TF_FR15
+	fld.d	$ft8, $sp, TF_FR16
+	fld.d	$ft9, $sp, TF_FR17
+	fld.d	$ft10, $sp, TF_FR18
+	fld.d	$ft11, $sp, TF_FR19
+	fld.d	$ft12, $sp, TF_FR20
+	fld.d	$ft13, $sp, TF_FR21
+	fld.d	$ft14, $sp, TF_FR22
+	fld.d	$ft15, $sp, TF_FR23
+	fld.d	$fs0, $sp, TF_FR24
+	fld.d	$fs1, $sp, TF_FR25
+	fld.d	$fs2, $sp, TF_FR26
+	fld.d	$fs3, $sp, TF_FR27
+	fld.d	$fs4, $sp, TF_FR28
+	fld.d	$fs5, $sp, TF_FR29
+	fld.d	$fs6, $sp, TF_FR30
+	fld.d	$fs7, $sp, TF_FR31
+
+	ld.d		$t0, $sp, TF_FCSR0
+	movgr2fcsr	$fcsr0, $t0
+
+	/* Restore fcc0-fcc7 registers. */
+	ld.d		$t0, $sp, TF_FCC
+	bstrpick.d	$t1, $t0, 7, 0
+	movgr2cf	$fcc0, $t1
+	bstrpick.d	$t1, $t0, 15, 8
+	movgr2cf	$fcc1, $t1
+	bstrpick.d	$t1, $t0, 23, 16
+	movgr2cf	$fcc2, $t1
+	bstrpick.d	$t1, $t0, 31, 24
+	movgr2cf	$fcc3, $t1
+	bstrpick.d	$t1, $t0, 39, 32
+	movgr2cf	$fcc4, $t1
+	bstrpick.d	$t1, $t0, 47, 40
+	movgr2cf	$fcc5, $t1
+	bstrpick.d	$t1, $t0, 55, 48
+	movgr2cf	$fcc6, $t1
+	bstrpick.d	$t1, $t0, 63, 56
+	movgr2cf	$fcc7, $t1
+
+	/* Restore vector registers if LSX/LASX is enabled in TF_EUEN. */
+	ld.d	$t1, $sp, TF_EUEN
+	andi	$t0, $t1, (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	beqz	$t0, 3f
+	andi	$t0, $t1, CSR_EUEN_LASXEN
+	bnez	$t0, 2f
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	vld	$vr\i, $sp, (TF_VREGS + \i * 32)
+	.endr
+	b	3f
+2:
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	xvld	$xr\i, $sp, (TF_VREGS + \i * 32)
+	.endr
+3:
 
 	/* Restore the registers */
 	/* t0 and t1 will be used later */

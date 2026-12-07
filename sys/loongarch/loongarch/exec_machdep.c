@@ -324,42 +324,33 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 static void
 get_fpcontext(struct thread *td, mcontext_t *mcp)
 {
-	struct pcb *curpcb;
+	struct trapframe *tf;
+	struct pcb *pcb;
 
-	critical_enter();
+	tf = td->td_frame;
+	pcb = td->td_pcb;
 
-	curpcb = curthread->td_pcb;
-
-	KASSERT(td->td_pcb == curpcb, ("Invalid fpe pcb"));
-
-	if ((curpcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-		/*
-		 * If we have just been running FPE instructions we will
-		 * need to save the state to memcpy it below.
-		 */
-		fpe_state_save(td);
-
-		KASSERT((curpcb->pcb_fpflags & ~(PCB_FP_USERMASK |
+	if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+		KASSERT((pcb->pcb_fpflags & ~(PCB_FP_USERMASK |
 		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) == 0,
 		    ("Non-userspace FPE flags set in get_fpcontext"));
-		memcpy(&mcp->mc_fpregs.fp_regs[0], curpcb->fa,
-		    sizeof(curpcb->fa));
-		memcpy(&mcp->mc_fpregs.fp_regs[8], curpcb->ft,
-		    sizeof(curpcb->ft));
-		memcpy(&mcp->mc_fpregs.fp_regs[24], curpcb->fs,
-		    sizeof(curpcb->fs));
-		mcp->mc_fpregs.fp_fcsr = curpcb->pcb_fcsr0;
 		/*
-		 * fcc0-fcc7 are not stored in the PCB (only FPRs and fcsr0
-		 * are), but the trapframe captured them on entry, so read them
-		 * from there to round-trip FP condition codes across signals.
+		 * save_registers captures the thread's authoritative FP state
+		 * in td_frame (fa/ft/fs, fcsr0, fcc) on user->kernel entry and
+		 * load_registers restores from there on return.  Read td_frame
+		 * directly instead of calling fpe_state_save(), which snapshots
+		 * live CPU FP registers (potentially belonging to another
+		 * thread after a context switch) or leaves the PCB stale when
+		 * hardware FPEN is 0.
 		 */
-		mcp->mc_fpregs.fcc = td->td_frame->fcc;
-		mcp->mc_fpregs.fp_flags = curpcb->pcb_fpflags;
+		memcpy(&mcp->mc_fpregs.fp_regs[0], tf->fa, sizeof(tf->fa));
+		memcpy(&mcp->mc_fpregs.fp_regs[8], tf->ft, sizeof(tf->ft));
+		memcpy(&mcp->mc_fpregs.fp_regs[24], tf->fs, sizeof(tf->fs));
+		mcp->mc_fpregs.fp_fcsr = tf->fcsr0;
+		mcp->mc_fpregs.fcc = tf->fcc;
+		mcp->mc_fpregs.fp_flags = pcb->pcb_fpflags;
 		mcp->mc_flags |= _MC_FP_VALID;
 	}
-
-	critical_exit();
 }
 
 static void
@@ -378,8 +369,8 @@ set_fpcontext(struct thread *td, mcontext_t *mcp)
 		 * here: the previous code wrote the PCB, which load_registers
 		 * ignores, so on sigreturn the signal handler's FPRs/fcsr
 		 * resumed and any async signal corrupted the victim's FP state.
-		 * The PCB copy is re-synced from hardware on the next
-		 * fpe_state_save, so it needs no separate update.
+		 * get_fpcontext() and fill_fpregs() also read the trapframe,
+		 * so the PCB needs no separate update.
 		 */
 		memcpy(tf->fa, &mcp->mc_fpregs.fp_regs[0], sizeof(tf->fa));
 		memcpy(tf->ft, &mcp->mc_fpregs.fp_regs[8], sizeof(tf->ft));
