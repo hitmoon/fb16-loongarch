@@ -272,7 +272,7 @@ int (*apei_nmi)(void);
  */
 
 struct la_madt_cpu_ctx {
-	bool	(*cb)(u_int coreid);
+	bool	(*cb)(u_int coreid, u_int acpi_id);
 	int	count;
 };
 
@@ -290,7 +290,7 @@ la_madt_cpu_handler(ACPI_SUBTABLE_HEADER *entry, void *arg)
 	ctx = (struct la_madt_cpu_ctx *)arg;
 	ctx->count++;
 	if (ctx->cb != NULL)
-		ctx->cb(cpu->CoreId);
+		ctx->cb(cpu->CoreId, cpu->ProcessorId);
 }
 
 static void
@@ -320,13 +320,117 @@ loongarch_acpi_madt_cpu_count(void)
 	return (ctx.count);
 }
 
-/* Call cb(coreid) for each enabled CPU in the MADT. */
+/* Call cb(coreid, acpi_id) for each enabled CPU in the MADT. */
 void
-loongarch_acpi_madt_foreach_cpu(bool (*cb)(u_int coreid))
+loongarch_acpi_madt_foreach_cpu(bool (*cb)(u_int coreid, u_int acpi_id))
 {
 	struct la_madt_cpu_ctx ctx = { .cb = cb, .count = 0 };
 
 	la_madt_walk(la_madt_cpu_handler, &ctx);
+}
+
+static bool
+la_pptt_is_leaf(const ACPI_TABLE_HEADER *hdr, uint32_t off)
+{
+	const ACPI_SUBTABLE_HEADER *sub;
+	const ACPI_PPTT_PROCESSOR *proc;
+	uint32_t pos;
+
+	for (pos = sizeof(ACPI_TABLE_HEADER);
+	    pos + sizeof(ACPI_SUBTABLE_HEADER) <= hdr->Length;
+	    pos += sub->Length) {
+		sub = (const ACPI_SUBTABLE_HEADER *)((const char *)hdr + pos);
+		if (sub->Length < sizeof(ACPI_SUBTABLE_HEADER) ||
+		    pos + sub->Length > hdr->Length)
+			break;
+		if (sub->Type == ACPI_PPTT_TYPE_PROCESSOR &&
+		    sub->Length >= sizeof(ACPI_PPTT_PROCESSOR)) {
+			proc = (const ACPI_PPTT_PROCESSOR *)sub;
+			if (proc->Parent == off)
+				return (false);
+		}
+	}
+	return (true);
+}
+
+bool
+loongarch_acpi_pptt_cpu_topo(u_int acpi_id, uint32_t *pkg_id, uint32_t *core_id,
+    bool *is_thread)
+{
+	const ACPI_TABLE_HEADER *hdr;
+	const ACPI_SUBTABLE_HEADER *sub;
+	const ACPI_PPTT_PROCESSOR *proc, *leaf, *cur, *parent;
+	vm_paddr_t pa;
+	uint32_t off, leaf_off, cur_off;
+	int hops;
+
+	pa = acpi_find_table(ACPI_SIG_PPTT);
+	if (pa == 0)
+		return (false);
+	hdr = acpi_map_table(pa, ACPI_SIG_PPTT);
+	if (hdr == NULL)
+		return (false);
+	if (hdr->Length < sizeof(ACPI_TABLE_HEADER)) {
+		acpi_unmap_table(__DECONST(void *, hdr));
+		return (false);
+	}
+
+	leaf = NULL;
+	leaf_off = 0;
+	for (off = sizeof(ACPI_TABLE_HEADER);
+	    off + sizeof(ACPI_SUBTABLE_HEADER) <= hdr->Length;
+	    off += sub->Length) {
+		sub = (const ACPI_SUBTABLE_HEADER *)((const char *)hdr + off);
+		if (sub->Length < sizeof(ACPI_SUBTABLE_HEADER) ||
+		    off + sub->Length > hdr->Length)
+			break;
+		if (sub->Type != ACPI_PPTT_TYPE_PROCESSOR ||
+		    sub->Length < sizeof(ACPI_PPTT_PROCESSOR))
+			continue;
+		proc = (const ACPI_PPTT_PROCESSOR *)sub;
+		if ((proc->Flags & ACPI_PPTT_ACPI_PROCESSOR_ID_VALID) == 0 ||
+		    proc->AcpiProcessorId != acpi_id)
+			continue;
+		if ((proc->Flags & ACPI_PPTT_ACPI_LEAF_NODE) != 0 ||
+		    la_pptt_is_leaf(hdr, off)) {
+			leaf = proc;
+			leaf_off = off;
+			break;
+		}
+	}
+	if (leaf == NULL) {
+		acpi_unmap_table(__DECONST(void *, hdr));
+		return (false);
+	}
+
+	if ((leaf->Flags & ACPI_PPTT_ACPI_PROCESSOR_IS_THREAD) != 0 &&
+	    leaf->Parent >= sizeof(ACPI_TABLE_HEADER) &&
+	    leaf->Parent + sizeof(ACPI_PPTT_PROCESSOR) <= hdr->Length) {
+		*core_id = leaf->Parent;
+		*is_thread = true;
+	} else {
+		*core_id = leaf_off;
+		*is_thread = false;
+	}
+
+	cur_off = leaf_off;
+	for (hops = 0; hops < 16; hops++) {
+		cur = (const ACPI_PPTT_PROCESSOR *)((const char *)hdr + cur_off);
+		if ((cur->Flags & ACPI_PPTT_PHYSICAL_PACKAGE) != 0 ||
+		    cur->Parent == 0 ||
+		    cur->Parent < sizeof(ACPI_TABLE_HEADER) ||
+		    cur->Parent + sizeof(ACPI_PPTT_PROCESSOR) > hdr->Length)
+			break;
+		parent = (const ACPI_PPTT_PROCESSOR *)
+		    ((const char *)hdr + cur->Parent);
+		if (parent->Header.Type != ACPI_PPTT_TYPE_PROCESSOR)
+			break;
+		cur_off = cur->Parent;
+	}
+	*pkg_id = cur_off;
+
+	acpi_unmap_table(__DECONST(void *, hdr));
+	return (true);
 }
 
 /*

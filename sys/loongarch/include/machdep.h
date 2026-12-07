@@ -45,9 +45,11 @@ void	loongarch_early_puts(const char *);
 void	loongarch_early_put_hex(uint64_t);
 vm_paddr_t loongarch_efi_acpi_rsdp(void); /* ACPI RSDP from EFI config table */
 
-/* LoongArch ACPI MADT (APIC) walkers -- defined when DEV_ACPI. */
+/* LoongArch ACPI MADT (APIC) and PPTT walkers -- defined when DEV_ACPI. */
 int	loongarch_acpi_madt_cpu_count(void);
-void	loongarch_acpi_madt_foreach_cpu(bool (*)(u_int));
+void	loongarch_acpi_madt_foreach_cpu(bool (*)(u_int, u_int));
+bool	loongarch_acpi_pptt_cpu_topo(u_int acpi_id, uint32_t *pkg_id,
+	    uint32_t *core_id, bool *is_thread);
 
 /*
  * Look up the first MADT BIO_PIC (PCH-PIC) subtable and return its

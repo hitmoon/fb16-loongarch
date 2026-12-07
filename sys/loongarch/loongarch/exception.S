@@ -116,102 +116,6 @@
 	csrrd	$t0, LOONGARCH_CSR_BADV
 	st.d	$t0, $sp, TF_BADVADDR
 
-	/*
-	 * FP/vector state is saved only on user-mode (mode 0) entry, where
-	 * the trapframe is the authoritative store (load_registers 0,
-	 * set_fpcontext, sigreturn and ptrace all read/write it there).
-	 *
-	 * Kernel-mode (mode 1) traps -- interrupts, IPIs, synchronous
-	 * exceptions -- never execute FP/LSX/LASX instructions, so the live
-	 * register state needs no save here: the interrupted user thread's
-	 * FP state is already saved in *its* user trapframe from the last
-	 * user->kernel transition, and nothing on this path clobbers the
-	 * hardware registers.  This removes ~1.3 KB of stack traffic per
-	 * kernel interrupt.
-	 */
-.if \mode == 0
-	/* Push FP registers. */
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t0, $t0, CSR_EUEN_FPEN
-	beqz	$t0, PushRegDone_\@
-
-	fst.d  $fa0, $sp, TF_FR0
-	fst.d  $fa1, $sp, TF_FR1
-	fst.d  $fa2, $sp, TF_FR2
-	fst.d  $fa3, $sp, TF_FR3
-	fst.d  $fa4, $sp, TF_FR4
-	fst.d  $fa5, $sp, TF_FR5
-	fst.d  $fa6, $sp, TF_FR6
-	fst.d  $fa7, $sp, TF_FR7
-	fst.d  $ft0, $sp, TF_FR8
-	fst.d  $ft1, $sp, TF_FR9
-	fst.d  $ft2, $sp, TF_FR10
-	fst.d  $ft3, $sp, TF_FR11
-	fst.d  $ft4, $sp, TF_FR12
-	fst.d  $ft5, $sp, TF_FR13
-	fst.d  $ft6, $sp, TF_FR14
-	fst.d  $ft7, $sp, TF_FR15
-	fst.d  $ft8, $sp, TF_FR16
-	fst.d  $ft9, $sp, TF_FR17
-	fst.d  $ft10, $sp, TF_FR18
-	fst.d  $ft11, $sp, TF_FR19
-	fst.d  $ft12, $sp, TF_FR20
-	fst.d  $ft13, $sp, TF_FR21
-	fst.d  $ft14, $sp, TF_FR22
-	fst.d  $ft15, $sp, TF_FR23
-	fst.d  $fs0, $sp, TF_FR24
-	fst.d  $fs1, $sp, TF_FR25
-	fst.d  $fs2, $sp, TF_FR26
-	fst.d  $fs3, $sp, TF_FR27
-	fst.d  $fs4, $sp, TF_FR28
-	fst.d  $fs5, $sp, TF_FR29
-	fst.d  $fs6, $sp, TF_FR30
-	fst.d  $fs7, $sp, TF_FR31
-
-	movfcsr2gr  $t3, $fcsr0
-	st.d	$t3, $sp, TF_FCSR0	/* Push the FCSR0 register. */
-
-	/* Push the fcc0-fcc7 registers. */
-	movcf2gr    $t3, $fcc0
-	or          $t2, $t3, $zero
-	movcf2gr    $t3, $fcc1
-	bstrins.d   $t2, $t3, 0xf, 0x8
-	movcf2gr    $t3, $fcc2
-	bstrins.d   $t2, $t3, 0x17, 0x10
-	movcf2gr    $t3, $fcc3
-	bstrins.d   $t2, $t3, 0x1f, 0x18
-	movcf2gr    $t3, $fcc4
-	bstrins.d   $t2, $t3, 0x27, 0x20
-	movcf2gr    $t3, $fcc5
-	bstrins.d   $t2, $t3, 0x2f, 0x28
-	movcf2gr    $t3, $fcc6
-	bstrins.d   $t2, $t3, 0x37, 0x30
-	movcf2gr    $t3, $fcc7
-	bstrins.d   $t2, $t3, 0x3f, 0x38
-	st.d        $t2, $sp, TF_FCC
-
-	/*
-	 * Save vector registers when LSX/LASX is enabled.  Each tf_vregs
-	 * slot is 32 bytes; vst writes the low 16 (LSX view), xvst the
-	 * full 32 (LASX view).  No-op until the LSXDIS/LASXDIS handlers
-	 * enable the units.
-	 */
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t1, $t0, (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	beqz	$t1, PushRegDone_\@
-	andi	$t0, $t0, CSR_EUEN_LASXEN
-	bnez	$t0, PushVecLasx_\@
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	vst	$vr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-	b	PushRegDone_\@
-PushVecLasx_\@:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	xvst	$xr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-PushRegDone_\@:
-.endif
-
 .endm
 
 .macro load_registers mode
@@ -224,111 +128,12 @@ PushRegDone_\@:
 	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
 .endif
 
-	/*
-	 * FP/vector restore (and the EUEN round-trip) is user-mode (mode 0)
-	 * only.  Nothing on the kernel trap path modifies EUEN or the
-	 * FP/vector registers, so a supervisor return needs neither.
-	 */
-.if \mode == 0
-	ld.d	$t1, $sp, TF_EUEN
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	li.d	$t2, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	and	$t0, $t0, $t2
-	and	$t1, $t1, $t2
-	beq	$t0, $t1, PopRegs_\@
-
-	/* Restore saved EUEN to enable/disable FPU as needed */
-	ld.d	$t0, $sp, TF_EUEN
-	csrwr	$t0, LOONGARCH_CSR_EUEN
-
-PopRegs_\@:
-.endif
-
 	/* Pop CSR registers: just restore PRMD and ERA. */
 	ld.d    $t0, $sp, TF_PRMD
 	csrwr   $t0, LOONGARCH_CSR_PRMD
 	ld.d    $t0, $sp, TF_ERA
 	csrwr   $t0, LOONGARCH_CSR_ERA
 
-	/* If the FPE is not set, only pop the GP registers. */
-.if \mode == 0
-	beqz	$t1, PopGP_\@
-
-	/* Pop FP registers. */
-	fld.d  $fa0, $sp, TF_FR0
-	fld.d  $fa1, $sp, TF_FR1
-	fld.d  $fa2, $sp, TF_FR2
-	fld.d  $fa3, $sp, TF_FR3
-	fld.d  $fa4, $sp, TF_FR4
-	fld.d  $fa5, $sp, TF_FR5
-	fld.d  $fa6, $sp, TF_FR6
-	fld.d  $fa7, $sp, TF_FR7
-	fld.d  $ft0, $sp, TF_FR8
-	fld.d  $ft1, $sp, TF_FR9
-	fld.d  $ft2, $sp, TF_FR10
-	fld.d  $ft3, $sp, TF_FR11
-	fld.d  $ft4, $sp, TF_FR12
-	fld.d  $ft5, $sp, TF_FR13
-	fld.d  $ft6, $sp, TF_FR14
-	fld.d  $ft7, $sp, TF_FR15
-	fld.d  $ft8, $sp, TF_FR16
-	fld.d  $ft9, $sp, TF_FR17
-	fld.d  $ft10, $sp, TF_FR18
-	fld.d  $ft11, $sp, TF_FR19
-	fld.d  $ft12, $sp, TF_FR20
-	fld.d  $ft13, $sp, TF_FR21
-	fld.d  $ft14, $sp, TF_FR22
-	fld.d  $ft15, $sp, TF_FR23
-	fld.d  $fs0, $sp, TF_FR24
-	fld.d  $fs1, $sp, TF_FR25
-	fld.d  $fs2, $sp, TF_FR26
-	fld.d  $fs3, $sp, TF_FR27
-	fld.d  $fs4, $sp, TF_FR28
-	fld.d  $fs5, $sp, TF_FR29
-	fld.d  $fs6, $sp, TF_FR30
-	fld.d  $fs7, $sp, TF_FR31
-
-	ld.d        $t0, $sp, TF_FCSR0
-	movgr2fcsr  $fcsr0, $t0	/* Pop the fcsr0 register. */
-
-	/* Pop the fcc0-fcc7 registers. */
-	ld.d        $t0, $sp, TF_FCC
-	bstrpick.d  $t1, $t0, 7, 0
-	movgr2cf    $fcc0, $t1
-	bstrpick.d  $t1, $t0, 15, 8
-	movgr2cf    $fcc1, $t1
-	bstrpick.d  $t1, $t0, 23, 16
-	movgr2cf    $fcc2, $t1
-	bstrpick.d  $t1, $t0, 31, 24
-	movgr2cf    $fcc3, $t1
-	bstrpick.d  $t1, $t0, 39, 32
-	movgr2cf    $fcc4, $t1
-	bstrpick.d  $t1, $t0, 47, 40
-	movgr2cf    $fcc5, $t1
-	bstrpick.d  $t1, $t0, 55, 48
-	movgr2cf    $fcc6, $t1
-	bstrpick.d  $t1, $t0, 63, 56
-	movgr2cf    $fcc7, $t1
-
-	/*
-	 * Restore vector registers if LSX/LASX was enabled in the saved
-	 * EUEN (written to the CSR above, so vld/xvld are legal here).
-	 */
-	ld.d	$t1, $sp, TF_EUEN
-	andi	$t0, $t1, (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	beqz	$t0, PopGP_\@
-	andi	$t0, $t1, CSR_EUEN_LASXEN
-	bnez	$t0, PopVecLasx_\@
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	vld	$vr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-	b	PopGP_\@
-PopVecLasx_\@:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	xvld	$xr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-PopGP_\@:
-.endif
 	/* Pop GP registers. */
 	ld.d    $ra, $sp, TF_RA
 	ld.d    $tp, $sp, TF_TP
@@ -382,24 +187,23 @@ ENTRY(cpu_exception_handler)
 	/* Backup t0, t1. */
 	csrwr	$t0, EXCEPTION_KS0
 	csrwr	$t1, EXCEPTION_KS1
+#ifdef INVARIANTS
 	/*
 	 * Stash the raw ERA in KS2 and KS3 before any code that might
-	 * trigger a nested exception (TLB refill, etc.) so that
-	 * do_trap_supervisor can compare it against frame->tf_era
-	 * to detect stack/TLB corruption.
+	 * trigger a nested exception (TLB refill, etc.) for crash/debugger
+	 * inspection of stack/TLB corruption.
 	 */
 	csrrd	$t0, EXCEPTION_KS2
 	csrwr	$t0, EXCEPTION_KS3
 
 	csrrd	$t0, LOONGARCH_CSR_ERA
 	csrwr	$t0, EXCEPTION_KS2
+#endif
 
 	csrrd	$t0, LOONGARCH_CSR_PRMD
 	andi	$t0, $t0, CSR_PRMD_PPLV
-	beqz	$t0, 1f
+	beqz	$t0, cpu_exception_handler_supervisor
 	b	cpu_exception_handler_user
-1:
-	b	cpu_exception_handler_supervisor
 END(cpu_exception_handler)
 
 ENTRY(cpu_exception_handler_supervisor)

@@ -45,6 +45,7 @@
 #include <machine/loongarchreg.h>
 #include <machine/cpu.h>
 #include <machine/cpufunc.h>
+#include <machine/fpe.h>
 #include <machine/machdep.h>
 #include "opt_acpi.h"
 #ifdef DEV_ACPI
@@ -241,6 +242,12 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	pcb2 = (struct pcb *)(td2->td_kstack +
 	    td2->td_kstack_pages * PAGE_SIZE) - 1;
 
+	if (td1 == curthread && (td1->td_pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+		critical_enter();
+		fpe_state_save(td1);
+		critical_exit();
+	}
+
 	td2->td_pcb = pcb2;
 	bcopy(td1->td_pcb, pcb2, sizeof(*pcb2));
 
@@ -311,6 +318,12 @@ cpu_set_syscall_retval(struct thread *td, int error)
 void
 cpu_copy_thread(struct thread *td, struct thread *td0)
 {
+
+	if (td0 == curthread && (td0->td_pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+		critical_enter();
+		fpe_state_save(td0);
+		critical_exit();
+	}
 
 	bcopy(td0->td_frame, td->td_frame, sizeof(struct trapframe));
 	bcopy(td0->td_pcb, td->td_pcb, sizeof(struct pcb));

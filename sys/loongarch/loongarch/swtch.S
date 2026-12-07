@@ -42,97 +42,164 @@
 	dbar	0x14
 .endm
 
-.macro EX inst, reg, src, offset
-	li.d	$t0, \offset
-	\inst \reg, \src, $t0
-.endm
-
 .macro __fpe_state_save p
+	csrrd	$t0, LOONGARCH_CSR_EUEN
+	andi	$t1, $t0, CSR_EUEN_FPEN
+	beqz	$t1, 89f
 
-	/* Store registers */
-	EX fstx.d, $fa0, \p, (PCB_F + 0 * RSIZE)
-	EX fstx.d, $fa1, \p, (PCB_F + 1 * RSIZE)
-	EX fstx.d, $fa2, \p, (PCB_F + 2 * RSIZE)
-	EX fstx.d, $fa3, \p, (PCB_F + 3 * RSIZE)
-	EX fstx.d, $fa4, \p, (PCB_F + 4 * RSIZE)
-	EX fstx.d, $fa5, \p, (PCB_F + 5 * RSIZE)
-	EX fstx.d, $fa6, \p, (PCB_F + 6 * RSIZE)
-	EX fstx.d, $fa7, \p, (PCB_F + 7 * RSIZE)
+	movfcsr2gr $t3, $fcsr0
+	st.d	$t3, \p, PCB_FCSR0
 
-	EX fstx.d, $ft0, \p, (PCB_F + 8 * RSIZE)
-	EX fstx.d, $ft1, \p, (PCB_F + 9 * RSIZE)
-	EX fstx.d, $ft2, \p, (PCB_F + 10 * RSIZE)
-	EX fstx.d, $ft3, \p, (PCB_F + 11 * RSIZE)
-	EX fstx.d, $ft4, \p, (PCB_F + 12 * RSIZE)
-	EX fstx.d, $ft5, \p, (PCB_F + 13 * RSIZE)
-	EX fstx.d, $ft6, \p, (PCB_F + 14 * RSIZE)
-	EX fstx.d, $ft7, \p, (PCB_F + 15 * RSIZE)
-	EX fstx.d, $ft8, \p, (PCB_F + 16 * RSIZE)
-	EX fstx.d, $ft9, \p, (PCB_F + 17 * RSIZE)
-	EX fstx.d, $ft10, \p, (PCB_F + 18 * RSIZE)
-	EX fstx.d, $ft11, \p, (PCB_F + 19 * RSIZE)
-	EX fstx.d, $ft12, \p, (PCB_F + 20 * RSIZE)
-	EX fstx.d, $ft13, \p, (PCB_F + 21 * RSIZE)
-	EX fstx.d, $ft14, \p, (PCB_F + 22 * RSIZE)
-	EX fstx.d, $ft15, \p, (PCB_F + 23 * RSIZE)
+	movcf2gr $t3, $fcc0
+	or	$t2, $t3, $zero
+	movcf2gr $t3, $fcc1
+	bstrins.d $t2, $t3, 0xf, 0x8
+	movcf2gr $t3, $fcc2
+	bstrins.d $t2, $t3, 0x17, 0x10
+	movcf2gr $t3, $fcc3
+	bstrins.d $t2, $t3, 0x1f, 0x18
+	movcf2gr $t3, $fcc4
+	bstrins.d $t2, $t3, 0x27, 0x20
+	movcf2gr $t3, $fcc5
+	bstrins.d $t2, $t3, 0x2f, 0x28
+	movcf2gr $t3, $fcc6
+	bstrins.d $t2, $t3, 0x37, 0x30
+	movcf2gr $t3, $fcc7
+	bstrins.d $t2, $t3, 0x3f, 0x38
+	st.d	$t2, \p, PCB_FCC
 
-	EX fstx.d, $fs0, \p, (PCB_F + 24 * RSIZE)
-	EX fstx.d, $fs1, \p, (PCB_F + 25 * RSIZE)
-	EX fstx.d, $fs2, \p, (PCB_F + 26 * RSIZE)
-	EX fstx.d, $fs3, \p, (PCB_F + 27 * RSIZE)
-	EX fstx.d, $fs4, \p, (PCB_F + 28 * RSIZE)
-	EX fstx.d, $fs5, \p, (PCB_F + 29 * RSIZE)
-	EX fstx.d, $fs6, \p, (PCB_F + 30 * RSIZE)
-	EX fstx.d, $fs7, \p, (PCB_F + 31 * RSIZE)
+	andi	$t1, $t0, CSR_EUEN_LASXEN
+	bnez	$t1, 82f
+	andi	$t1, $t0, CSR_EUEN_LSXEN
+	bnez	$t1, 81f
 
-	movfcsr2gr  $t1, $fcsr0
-	li.d	$t0, (PCB_F + 32 * RSIZE)	/* Push the FCSR0 register. */
-	stx.d	$t1, \p, $t0
-
+	fst.d	$fa0, \p, (PCB_VREGS + 0 * 32)
+	fst.d	$fa1, \p, (PCB_VREGS + 1 * 32)
+	fst.d	$fa2, \p, (PCB_VREGS + 2 * 32)
+	fst.d	$fa3, \p, (PCB_VREGS + 3 * 32)
+	fst.d	$fa4, \p, (PCB_VREGS + 4 * 32)
+	fst.d	$fa5, \p, (PCB_VREGS + 5 * 32)
+	fst.d	$fa6, \p, (PCB_VREGS + 6 * 32)
+	fst.d	$fa7, \p, (PCB_VREGS + 7 * 32)
+	fst.d	$ft0, \p, (PCB_VREGS + 8 * 32)
+	fst.d	$ft1, \p, (PCB_VREGS + 9 * 32)
+	fst.d	$ft2, \p, (PCB_VREGS + 10 * 32)
+	fst.d	$ft3, \p, (PCB_VREGS + 11 * 32)
+	fst.d	$ft4, \p, (PCB_VREGS + 12 * 32)
+	fst.d	$ft5, \p, (PCB_VREGS + 13 * 32)
+	fst.d	$ft6, \p, (PCB_VREGS + 14 * 32)
+	fst.d	$ft7, \p, (PCB_VREGS + 15 * 32)
+	fst.d	$ft8, \p, (PCB_VREGS + 16 * 32)
+	fst.d	$ft9, \p, (PCB_VREGS + 17 * 32)
+	fst.d	$ft10, \p, (PCB_VREGS + 18 * 32)
+	fst.d	$ft11, \p, (PCB_VREGS + 19 * 32)
+	fst.d	$ft12, \p, (PCB_VREGS + 20 * 32)
+	fst.d	$ft13, \p, (PCB_VREGS + 21 * 32)
+	fst.d	$ft14, \p, (PCB_VREGS + 22 * 32)
+	fst.d	$ft15, \p, (PCB_VREGS + 23 * 32)
+	fst.d	$fs0, \p, (PCB_VREGS + 24 * 32)
+	fst.d	$fs1, \p, (PCB_VREGS + 25 * 32)
+	fst.d	$fs2, \p, (PCB_VREGS + 26 * 32)
+	fst.d	$fs3, \p, (PCB_VREGS + 27 * 32)
+	fst.d	$fs4, \p, (PCB_VREGS + 28 * 32)
+	fst.d	$fs5, \p, (PCB_VREGS + 29 * 32)
+	fst.d	$fs6, \p, (PCB_VREGS + 30 * 32)
+	fst.d	$fs7, \p, (PCB_VREGS + 31 * 32)
+	b	89f
+81:
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	vst	$vr\i, \p, (PCB_VREGS + \i * 32)
+	.endr
+	b	89f
+82:
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	xvst	$xr\i, \p, (PCB_VREGS + \i * 32)
+	.endr
+89:
 .endm
 
 .macro __fpe_state_load p
+	ld.d	$t1, \p, PCB_FPFLAGS
+	andi	$t1, $t1, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	csrrd	$t0, LOONGARCH_CSR_EUEN
+	andi	$t2, $t0, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	beq	$t2, $t1, 90f
+	li.d	$t3, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	andn	$t0, $t0, $t3
+	or	$t0, $t0, $t1
+	csrwr	$t0, LOONGARCH_CSR_EUEN
+90:
+	beqz	$t1, 99f
 
-	/* Restore registers */
-	EX fldx.d, $fa0, \p, (PCB_F + 0 * RSIZE)
-	EX fldx.d, $fa1, \p, (PCB_F + 1 * RSIZE)
-	EX fldx.d, $fa2, \p, (PCB_F + 2 * RSIZE)
-	EX fldx.d, $fa3, \p, (PCB_F + 3 * RSIZE)
-	EX fldx.d, $fa4, \p, (PCB_F + 4 * RSIZE)
-	EX fldx.d, $fa5, \p, (PCB_F + 5 * RSIZE)
-	EX fldx.d, $fa6, \p, (PCB_F + 6 * RSIZE)
-	EX fldx.d, $fa7, \p, (PCB_F + 7 * RSIZE)
+	ld.d	$t0, \p, PCB_FCSR0
+	movgr2fcsr $fcsr0, $t0
 
-	EX fldx.d, $ft0, \p, (PCB_F + 8 * RSIZE)
-	EX fldx.d, $ft1, \p, (PCB_F + 9 * RSIZE)
-	EX fldx.d, $ft2, \p, (PCB_F + 10 * RSIZE)
-	EX fldx.d, $ft3, \p, (PCB_F + 11 * RSIZE)
-	EX fldx.d, $ft4, \p, (PCB_F + 12 * RSIZE)
-	EX fldx.d, $ft5, \p, (PCB_F + 13 * RSIZE)
-	EX fldx.d, $ft6, \p, (PCB_F + 14 * RSIZE)
-	EX fldx.d, $ft7, \p, (PCB_F + 15 * RSIZE)
-	EX fldx.d, $ft8, \p, (PCB_F + 16 * RSIZE)
-	EX fldx.d, $ft9, \p, (PCB_F + 17 * RSIZE)
-	EX fldx.d, $ft10, \p, (PCB_F + 18 * RSIZE)
-	EX fldx.d, $ft11, \p, (PCB_F + 19 * RSIZE)
-	EX fldx.d, $ft12, \p, (PCB_F + 20 * RSIZE)
-	EX fldx.d, $ft13, \p, (PCB_F + 21 * RSIZE)
-	EX fldx.d, $ft14, \p, (PCB_F + 22 * RSIZE)
-	EX fldx.d, $ft15, \p, (PCB_F + 23 * RSIZE)
+	ld.d	$t0, \p, PCB_FCC
+	bstrpick.d $t2, $t0, 7, 0
+	movgr2cf $fcc0, $t2
+	bstrpick.d $t2, $t0, 15, 8
+	movgr2cf $fcc1, $t2
+	bstrpick.d $t2, $t0, 23, 16
+	movgr2cf $fcc2, $t2
+	bstrpick.d $t2, $t0, 31, 24
+	movgr2cf $fcc3, $t2
+	bstrpick.d $t2, $t0, 39, 32
+	movgr2cf $fcc4, $t2
+	bstrpick.d $t2, $t0, 47, 40
+	movgr2cf $fcc5, $t2
+	bstrpick.d $t2, $t0, 55, 48
+	movgr2cf $fcc6, $t2
+	bstrpick.d $t2, $t0, 63, 56
+	movgr2cf $fcc7, $t2
 
-	EX fldx.d, $fs0, \p, (PCB_F + 24 * RSIZE)
-	EX fldx.d, $fs1, \p, (PCB_F + 25 * RSIZE)
-	EX fldx.d, $fs2, \p, (PCB_F + 26 * RSIZE)
-	EX fldx.d, $fs3, \p, (PCB_F + 27 * RSIZE)
-	EX fldx.d, $fs4, \p, (PCB_F + 28 * RSIZE)
-	EX fldx.d, $fs5, \p, (PCB_F + 29 * RSIZE)
-	EX fldx.d, $fs6, \p, (PCB_F + 30 * RSIZE)
-	EX fldx.d, $fs7, \p, (PCB_F + 31 * RSIZE)
+	andi	$t2, $t1, CSR_EUEN_LASXEN
+	bnez	$t2, 92f
+	andi	$t2, $t1, CSR_EUEN_LSXEN
+	bnez	$t2, 91f
 
-	li.d $t0, (PCB_F + 32 * RSIZE)
-	ldx.d $t0, \p, $t0
-	movgr2fcsr  $fcsr0, $t0	/* Pop the fcsr0 register. */
-
+	fld.d	$fa0, \p, (PCB_VREGS + 0 * 32)
+	fld.d	$fa1, \p, (PCB_VREGS + 1 * 32)
+	fld.d	$fa2, \p, (PCB_VREGS + 2 * 32)
+	fld.d	$fa3, \p, (PCB_VREGS + 3 * 32)
+	fld.d	$fa4, \p, (PCB_VREGS + 4 * 32)
+	fld.d	$fa5, \p, (PCB_VREGS + 5 * 32)
+	fld.d	$fa6, \p, (PCB_VREGS + 6 * 32)
+	fld.d	$fa7, \p, (PCB_VREGS + 7 * 32)
+	fld.d	$ft0, \p, (PCB_VREGS + 8 * 32)
+	fld.d	$ft1, \p, (PCB_VREGS + 9 * 32)
+	fld.d	$ft2, \p, (PCB_VREGS + 10 * 32)
+	fld.d	$ft3, \p, (PCB_VREGS + 11 * 32)
+	fld.d	$ft4, \p, (PCB_VREGS + 12 * 32)
+	fld.d	$ft5, \p, (PCB_VREGS + 13 * 32)
+	fld.d	$ft6, \p, (PCB_VREGS + 14 * 32)
+	fld.d	$ft7, \p, (PCB_VREGS + 15 * 32)
+	fld.d	$ft8, \p, (PCB_VREGS + 16 * 32)
+	fld.d	$ft9, \p, (PCB_VREGS + 17 * 32)
+	fld.d	$ft10, \p, (PCB_VREGS + 18 * 32)
+	fld.d	$ft11, \p, (PCB_VREGS + 19 * 32)
+	fld.d	$ft12, \p, (PCB_VREGS + 20 * 32)
+	fld.d	$ft13, \p, (PCB_VREGS + 21 * 32)
+	fld.d	$ft14, \p, (PCB_VREGS + 22 * 32)
+	fld.d	$ft15, \p, (PCB_VREGS + 23 * 32)
+	fld.d	$fs0, \p, (PCB_VREGS + 24 * 32)
+	fld.d	$fs1, \p, (PCB_VREGS + 25 * 32)
+	fld.d	$fs2, \p, (PCB_VREGS + 26 * 32)
+	fld.d	$fs3, \p, (PCB_VREGS + 27 * 32)
+	fld.d	$fs4, \p, (PCB_VREGS + 28 * 32)
+	fld.d	$fs5, \p, (PCB_VREGS + 29 * 32)
+	fld.d	$fs6, \p, (PCB_VREGS + 30 * 32)
+	fld.d	$fs7, \p, (PCB_VREGS + 31 * 32)
+	b	99f
+91:
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	vld	$vr\i, \p, (PCB_VREGS + \i * 32)
+	.endr
+	b	99f
+92:
+	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+	xvld	$xr\i, \p, (PCB_VREGS + \i * 32)
+	.endr
+99:
 .endm
 
 /*
@@ -140,22 +207,20 @@
  * fpe_state_save(struct thread *td)
  */
 ENTRY(fpe_state_save)
-	/*
-	 * Only save FPU state if FPU is enabled.  fpe_state_save is
-	 * called from fill_fpregs (ptrace) and get_fpcontext (signal
-	 * delivery).  After a context switch the hardware FPEN may have
-	 * been disabled by another thread even though PCB_FP_STARTED is
-	 * set for this thread.  Accessing FPU registers with FPU disabled
-	 * raises exception 0xf, which is fatal in kernel mode.
-	 */
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t0, $t0, CSR_EUEN_FPEN
-	beqz	$t0, 1f
 	ld.d	$a0, $a0, TD_PCB
 	__fpe_state_save $a0
-1:
 	jr	$ra
 END(fpe_state_save)
+
+/*
+ * void
+ * fpe_state_load(struct thread *td)
+ */
+ENTRY(fpe_state_load)
+	ld.d	$a0, $a0, TD_PCB
+	__fpe_state_load $a0
+	jr	$ra
+END(fpe_state_load)
 
 /*
  * void
@@ -227,6 +292,7 @@ ENTRY(cpu_throw)
 	/* And the new pcb */
 	ld.d	$a3, $a0, TD_PCB
 	st.d	$a3, $r21, PC_CURPCB
+	__fpe_state_load $a3
 
 	/* s[0-8] */
 	ld.d	$s0, $a3, (PCB_S + 0 * 8)
@@ -276,6 +342,9 @@ ENTRY(cpu_switch)
 	st.d	$s7, $a3, (PCB_S + 7 * 8)
 	st.d	$s8, $a3, (PCB_S + 8 * 8)
 
+	/* Save outgoing thread's live FP/LSX/LASX state before switching. */
+	__fpe_state_save $a3
+
 	/* Activate the new thread's pmap */
 	move	$s0, $a0
 	move	$s1, $a1
@@ -301,6 +370,7 @@ ENTRY(cpu_switch)
 	/* And the new pcb */
 	ld.d	$a3, $a1, TD_PCB
 	st.d	$a3, $r21, PC_CURPCB
+	__fpe_state_load $a3
 
 	/*
 	 * Restore the saved context.
@@ -352,91 +422,6 @@ ENTRY(fork_trampoline)
 	/* Restore PRMD */
 	ld.d	$t0, $sp, TF_PRMD
 	csrwr	$t0, LOONGARCH_CSR_PRMD
-
-	/* Restore EUEN if FPEN/LSXEN/LASXEN changed */
-	ld.d	$t1, $sp, TF_EUEN
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	li.d	$t2, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	and	$t0, $t0, $t2
-	and	$t1, $t1, $t2
-	beq	$t0, $t1, 1f
-	ld.d	$t0, $sp, TF_EUEN
-	csrwr	$t0, LOONGARCH_CSR_EUEN
-1:
-	/* If FP/SIMD is not enabled in TF_EUEN, skip FP/vector restore. */
-	beqz	$t1, 3f
-
-	/* Restore FP registers. */
-	fld.d	$fa0, $sp, TF_FR0
-	fld.d	$fa1, $sp, TF_FR1
-	fld.d	$fa2, $sp, TF_FR2
-	fld.d	$fa3, $sp, TF_FR3
-	fld.d	$fa4, $sp, TF_FR4
-	fld.d	$fa5, $sp, TF_FR5
-	fld.d	$fa6, $sp, TF_FR6
-	fld.d	$fa7, $sp, TF_FR7
-	fld.d	$ft0, $sp, TF_FR8
-	fld.d	$ft1, $sp, TF_FR9
-	fld.d	$ft2, $sp, TF_FR10
-	fld.d	$ft3, $sp, TF_FR11
-	fld.d	$ft4, $sp, TF_FR12
-	fld.d	$ft5, $sp, TF_FR13
-	fld.d	$ft6, $sp, TF_FR14
-	fld.d	$ft7, $sp, TF_FR15
-	fld.d	$ft8, $sp, TF_FR16
-	fld.d	$ft9, $sp, TF_FR17
-	fld.d	$ft10, $sp, TF_FR18
-	fld.d	$ft11, $sp, TF_FR19
-	fld.d	$ft12, $sp, TF_FR20
-	fld.d	$ft13, $sp, TF_FR21
-	fld.d	$ft14, $sp, TF_FR22
-	fld.d	$ft15, $sp, TF_FR23
-	fld.d	$fs0, $sp, TF_FR24
-	fld.d	$fs1, $sp, TF_FR25
-	fld.d	$fs2, $sp, TF_FR26
-	fld.d	$fs3, $sp, TF_FR27
-	fld.d	$fs4, $sp, TF_FR28
-	fld.d	$fs5, $sp, TF_FR29
-	fld.d	$fs6, $sp, TF_FR30
-	fld.d	$fs7, $sp, TF_FR31
-
-	ld.d		$t0, $sp, TF_FCSR0
-	movgr2fcsr	$fcsr0, $t0
-
-	/* Restore fcc0-fcc7 registers. */
-	ld.d		$t0, $sp, TF_FCC
-	bstrpick.d	$t1, $t0, 7, 0
-	movgr2cf	$fcc0, $t1
-	bstrpick.d	$t1, $t0, 15, 8
-	movgr2cf	$fcc1, $t1
-	bstrpick.d	$t1, $t0, 23, 16
-	movgr2cf	$fcc2, $t1
-	bstrpick.d	$t1, $t0, 31, 24
-	movgr2cf	$fcc3, $t1
-	bstrpick.d	$t1, $t0, 39, 32
-	movgr2cf	$fcc4, $t1
-	bstrpick.d	$t1, $t0, 47, 40
-	movgr2cf	$fcc5, $t1
-	bstrpick.d	$t1, $t0, 55, 48
-	movgr2cf	$fcc6, $t1
-	bstrpick.d	$t1, $t0, 63, 56
-	movgr2cf	$fcc7, $t1
-
-	/* Restore vector registers if LSX/LASX is enabled in TF_EUEN. */
-	ld.d	$t1, $sp, TF_EUEN
-	andi	$t0, $t1, (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	beqz	$t0, 3f
-	andi	$t0, $t1, CSR_EUEN_LASXEN
-	bnez	$t0, 2f
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	vld	$vr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-	b	3f
-2:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	xvld	$xr\i, $sp, (TF_VREGS + \i * 32)
-	.endr
-3:
 
 	/* Restore the registers */
 	/* t0 and t1 will be used later */
@@ -507,20 +492,7 @@ ENTRY(savectx)
 	st.d	$s7, $a0, (PCB_S + 7 * RSIZE)
 	st.d	$s8, $a0, (PCB_S + 8 * RSIZE)
 
-	/*
-	 * Only save FPU state if FPU is enabled.  savectx is called from
-	 * IPI_STOP and dump_savectx() which may fire while FPU is disabled
-	 * (e.g. on an AP that hasn't entered a FPU-using thread yet).
-	 * Accessing FPU registers with FPU disabled raises exception 0xf,
-	 * which is fatal in an interrupt context.
-	 */
-	ld.d	$t0, $r21, PC_CURTHREAD
-	ld.d	$t0, $t0, TD_FRAME
-	ld.d	$t1, $t0, TF_EUEN
-	andi	$t2, $t1, CSR_EUEN_FPEN
-	beqz	$t2, 1f
-
+	/* __fpe_state_save checks live CSR.EUEN before touching FP/SIMD. */
 	__fpe_state_save $a0
-1:
 	jr	$ra
 END(savectx)

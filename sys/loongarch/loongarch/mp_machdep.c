@@ -43,6 +43,7 @@
 #include <sys/malloc.h>
 #include <sys/module.h>
 #include <sys/mutex.h>
+#include <sys/pcpu.h>
 #include <sys/proc.h>
 #include <sys/kdb.h>
 #include <sys/sched.h>
@@ -381,6 +382,7 @@ la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2,
 					full_flush = true;
 				}
 				break;
+			case LA_TLB_OP_RELEASE:
 			default:
 				invtlb(INVTLB_GFALSE_AND_ASID, asid, 0);
 				full_flush = true;
@@ -403,6 +405,13 @@ la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2,
 				}
 			}
 		}
+
+		if (op == LA_TLB_OP_RELEASE ||
+		    (PCPU_GET(curpmap) == pmap &&
+		    curthread->td_proc != NULL &&
+		    curthread->td_proc->p_vmspace != NULL &&
+		    vmspace_pmap(curthread->td_proc->p_vmspace) != pmap))
+			pmap_deactivate_lazy(pmap, cpuid);
 
 		intr_restore(intr);
 	}
@@ -477,15 +486,14 @@ smp_targeted_tlb_shootdown(pmap_t pmap, vm_offset_t addr1, vm_offset_t addr2,
 		 * pending_from bits for any target handler already in flight.
 		 */
 		mb();
+		/*
+		 * atomic_set_64 uses amor_db.d and ipi_selected() writes
+		 * pc_pending_ipis with amor_db.w + fence(), ordering
+		 * pending_from before any target doorbell.
+		 */
 		CPU_FOREACH_ISSET(cpu, &mask)
 			atomic_set_64(&la_tlb_target[cpu].pending_from,
 			    1UL << self);
-		/*
-		 * Raw AMOs carry no implicit ordering: order pending_from
-		 * before ipi_selected()'s pc_pending_ipis store so an in-flight
-		 * ipi_handler() cannot consume IPI_TLB before seeing our bit.
-		 */
-		mb();
 
 		ipi_selected(mask, IPI_TLB);
 		if (local_active)
@@ -670,8 +678,104 @@ ipi_handler(void *arg)
 struct cpu_group *
 cpu_topo(void)
 {
+#ifdef DEV_ACPI
+	struct cpu_group *root, *pkgs, *cores, *cur_core;
+	uint32_t cpu_pkg[MAXCPU], cpu_core[MAXCPU];
+	uint32_t pkg_ids[MAXCPU], core_ids[MAXCPU];
+	cpuset_t pkg_masks[MAXCPU], core_masks[MAXCPU];
+	int pkg_ncores[MAXCPU];
+	int npkgs, ncores, cpu, p, c, cnt;
+	bool has_smt, is_thread;
 
+	if (mp_ncpus <= 1 || cpu_enum_method != CPUS_ACPI)
+		return (smp_topo_none());
+
+	npkgs = 0;
+	ncores = 0;
+	has_smt = false;
+	CPU_FOREACH(cpu) {
+		if (!loongarch_acpi_pptt_cpu_topo(
+		    pcpu_find(cpu)->pc_acpi_id, &cpu_pkg[cpu], &cpu_core[cpu],
+		    &is_thread))
+			return (smp_topo_none());
+
+		for (p = 0; p < npkgs; p++) {
+			if (pkg_ids[p] == cpu_pkg[cpu])
+				break;
+		}
+		if (p == npkgs) {
+			pkg_ids[npkgs] = cpu_pkg[cpu];
+			CPU_ZERO(&pkg_masks[npkgs]);
+			pkg_ncores[npkgs] = 0;
+			npkgs++;
+		}
+		CPU_SET(cpu, &pkg_masks[p]);
+
+		for (c = 0; c < ncores; c++) {
+			if (core_ids[c] == cpu_core[cpu])
+				break;
+		}
+		if (c == ncores) {
+			core_ids[ncores] = cpu_core[cpu];
+			CPU_ZERO(&core_masks[ncores]);
+			pkg_ncores[p]++;
+			ncores++;
+		}
+		CPU_SET(cpu, &core_masks[c]);
+		if (CPU_COUNT(&core_masks[c]) > 1)
+			has_smt = true;
+	}
+
+	if (npkgs == 1 && !has_smt)
+		return (smp_topo_none());
+
+	root = smp_topo_alloc(1 + npkgs + (has_smt ? ncores : 0));
+	pkgs = root + 1;
+	cores = pkgs + npkgs;
+
+	root->cg_parent = NULL;
+	root->cg_child = pkgs;
+	root->cg_children = npkgs;
+	root->cg_level = CG_SHARE_NONE;
+	root->cg_flags = 0;
+	CPU_COPY(&all_cpus, &root->cg_mask);
+	root->cg_count = mp_ncpus;
+
+	cur_core = cores;
+	for (p = 0; p < npkgs; p++) {
+		pkgs[p].cg_parent = root;
+		pkgs[p].cg_level = CG_SHARE_L3;
+		pkgs[p].cg_flags = 0;
+		CPU_COPY(&pkg_masks[p], &pkgs[p].cg_mask);
+		pkgs[p].cg_count = CPU_COUNT(&pkg_masks[p]);
+		if (has_smt) {
+			pkgs[p].cg_child = cur_core;
+			pkgs[p].cg_children = pkg_ncores[p];
+			for (c = 0; c < ncores; c++) {
+				if (!CPU_OVERLAP(&pkg_masks[p],
+				    &core_masks[c]))
+					continue;
+				cnt = CPU_COUNT(&core_masks[c]);
+				cur_core->cg_parent = &pkgs[p];
+				cur_core->cg_child = NULL;
+				cur_core->cg_children = 0;
+				CPU_COPY(&core_masks[c], &cur_core->cg_mask);
+				cur_core->cg_count = cnt;
+				cur_core->cg_level = cnt > 1 ? CG_SHARE_L1 :
+				    CG_SHARE_NONE;
+				cur_core->cg_flags = cnt > 1 ? CG_FLAG_SMT : 0;
+				cur_core++;
+			}
+		} else {
+			pkgs[p].cg_child = NULL;
+			pkgs[p].cg_children = 0;
+		}
+	}
+
+	return (root);
+#else
 	return (smp_topo_none());
+#endif
 }
 
 /* Determine if we running MP machine */
@@ -773,15 +877,17 @@ cpu_init_fdt(u_int id, phandle_t node, u_int addr_size, pcell_t *reg)
  * source differs.
  */
 static bool
-cpu_init_acpi(u_int coreid)
+cpu_init_acpi(u_int coreid, u_int acpi_id)
 {
 	struct pcpu *pcpup;
 	u_int cpuid;
 	int naps;
 	uint64_t addr;
 
-	if (coreid == boot_cpu)
+	if (coreid == boot_cpu) {
+		__pcpu[0].pc_acpi_id = acpi_id;
 		return (true);
+	}
 
 	cpuid = coreid;
 	if (cpuid < boot_cpu)
@@ -793,6 +899,7 @@ cpu_init_acpi(u_int coreid)
 
 	pcpup = &__pcpu[cpuid];
 	pcpu_init(pcpup, cpuid, sizeof(struct pcpu));
+	pcpup->pc_acpi_id = acpi_id;
 
 	dpcpu[cpuid - 1] = kmem_malloc(DPCPU_SIZE, M_WAITOK | M_ZERO);
 	dpcpu_init(dpcpu[cpuid - 1], cpuid);

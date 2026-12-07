@@ -94,52 +94,6 @@ call_trapsignal(struct thread *td, int sig, int code, void *addr, int trapno)
 	trapsignal(td, &ksi);
 }
 
-static void
-trap_clear_fp(struct trapframe *frame)
-{
-
-	memset(frame->fa, 0, sizeof(frame->fa));
-	memset(frame->ft, 0, sizeof(frame->ft));
-	memset(frame->fs, 0, sizeof(frame->fs));
-	frame->fcsr0 = 0;
-	frame->fcc = 0;
-}
-
-static void
-trap_sync_fp_to_vregs(struct trapframe *frame, bool promote_lasx)
-{
-	int i;
-
-	if ((frame->tf_euen & CSR_EUEN_LSXEN) != 0) {
-		/*
-		 * LSX was already active, so save_registers stored $vr0..$vr31
-		 * into tf_vregs[i][0..1].  When upgrading to LASX, clear the
-		 * upper 128 bits so no stale state leaks into $xr0..$xr31.
-		 */
-		if (promote_lasx) {
-			for (i = 0; i < 32; i++) {
-				frame->tf_vregs[i][2] = 0;
-				frame->tf_vregs[i][3] = 0;
-			}
-		}
-		return;
-	}
-
-	/*
-	 * LSX was disabled on trap entry, so save_registers skipped vst/xvst.
-	 * Zero all vector lanes first, then mirror scalar $f0..$f31 into the
-	 * low 64 bits of each vector slot so load_registers' vld/xvld preserves
-	 * live scalar FP registers instead of clobbering them with zeros.
-	 */
-	memset(frame->tf_vregs, 0, sizeof(frame->tf_vregs));
-	for (i = 0; i < 8; i++)
-		frame->tf_vregs[i][0] = frame->fa[i];
-	for (i = 0; i < 16; i++)
-		frame->tf_vregs[8 + i][0] = frame->ft[i];
-	for (i = 0; i < 8; i++)
-		frame->tf_vregs[24 + i][0] = frame->fs[i];
-}
-
 int
 cpu_fetch_syscall_args(struct thread *td)
 {
@@ -528,43 +482,71 @@ do_trap_user(struct trapframe *frame)
 		break;
 	case EXCCODE_FPDIS:
 		/*
-		 * FPU Disabled trap.  Enable FPU and retry the
-		 * instruction.  FPU may be disabled after fork()
-		 * even though PCB_FP_STARTED is set, so always
-		 * re-enable it here.  STARTED only gates whether
-		 * this is the first time the thread uses FPU.
+		 * FPU Disabled trap.  Initialize PCB FP state on first use and
+		 * load EUEN + registers onto the CPU.
 		 */
+		critical_enter();
 		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
-			trap_clear_fp(frame);
+			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
+			pcb->pcb_fcsr0 = 0;
+			pcb->pcb_fcc = 0;
 			pcb->pcb_fpflags |= PCB_FP_STARTED;
 		}
-		frame->tf_euen |= CSR_EUEN_FPEN;
+		fpe_state_load(td);
+		critical_exit();
 		break;
 	case EXCCODE_LSXDIS:
 		/*
-		 * LSX (128-bit SIMD) disabled: promote any live scalar FP
-		 * registers into the low 64 bits of tf_vregs before enabling
-		 * LSX so load_registers' vld does not clobber $f0..$f31.
+		 * LSX (128-bit SIMD) disabled: snapshot any live scalar FP
+		 * registers into pcb_vregs[][0], zero the upper lanes, enable
+		 * LSX, and load onto the CPU.
 		 */
-		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0)
-			trap_clear_fp(frame);
-		trap_sync_fp_to_vregs(frame, false);
+		critical_enter();
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+			fpe_state_save(td);
+			for (int i = 0; i < 32; i++) {
+				pcb->pcb_vregs[i][1] = 0;
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
+			}
+		} else {
+			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
+			pcb->pcb_fcsr0 = 0;
+			pcb->pcb_fcc = 0;
+		}
 		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
-		frame->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
+		fpe_state_load(td);
+		critical_exit();
 		break;
 	case EXCCODE_LASXDIS:
 		/*
-		 * LASX (256-bit SIMD) disabled: preserve live scalar FP or
-		 * 128-bit LSX lanes in tf_vregs and zero the newly enabled
-		 * upper bits before enabling LASX.
+		 * LASX (256-bit SIMD) disabled: snapshot any live scalar FP or
+		 * 128-bit LSX lanes, zero newly enabled upper bits, enable
+		 * LASX, and load onto the CPU.
 		 */
-		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0)
-			trap_clear_fp(frame);
-		trap_sync_fp_to_vregs(frame, true);
+		critical_enter();
+		if ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0) {
+			fpe_state_save(td);
+			for (int i = 0; i < 32; i++) {
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
+			}
+		} else if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+			fpe_state_save(td);
+			for (int i = 0; i < 32; i++) {
+				pcb->pcb_vregs[i][1] = 0;
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
+			}
+		} else {
+			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
+			pcb->pcb_fcsr0 = 0;
+			pcb->pcb_fcc = 0;
+		}
 		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 		    PCB_FP_LASX_STARTED;
-		frame->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN |
-		    CSR_EUEN_LASXEN;
+		fpe_state_load(td);
+		critical_exit();
 		break;
 	case EXCCODE_BTDIS:
 		/* LBT (binary translation) is not managed; SIGILL. */
@@ -573,9 +555,15 @@ do_trap_user(struct trapframe *frame)
 		userret(td, frame);
 		break;
 	case EXCCODE_FPE: {
-		uint64_t fcsr = frame->fcsr0;
+		uint64_t fcsr;
 		uint64_t cause_mask;
 		int code;
+
+		critical_enter();
+		if ((csr_read64(LOONGARCH_CSR_EUEN) & CSR_EUEN_FPEN) != 0)
+			__asm __volatile("movfcsr2gr %0, $fcsr0" : "=r"(fcsr));
+		else
+			fcsr = pcb->pcb_fcsr0;
 
 		/* Decode the FCSR0 Cause bits into si_code. */
 		if (fcsr & FPU_CSR_INV_X)
@@ -592,14 +580,16 @@ do_trap_user(struct trapframe *frame)
 			code = FPE_FLTINV;
 
 		/*
-		 * Clear the enabled Cause bits in the saved FCSR0 so the
-		 * faulting instruction does not re-trap FPE on ertn.
-		 * Shift Enable bits [4:0] to align with Cause bits [28:24],
-		 * keep only the enabled causes, and clear them.
+		 * Clear the enabled Cause bits in FCSR0 so the faulting
+		 * instruction does not re-trap FPE on ertn.
 		 */
 		cause_mask = (fcsr & FPU_CSR_ALL_E) <<
 		    (ffsll(FPU_CSR_ALL_X) - ffsll(FPU_CSR_ALL_E));
-		frame->fcsr0 = fcsr & ~(cause_mask & FPU_CSR_ALL_X);
+		fcsr &= ~(cause_mask & FPU_CSR_ALL_X);
+		pcb->pcb_fcsr0 = fcsr;
+		if ((csr_read64(LOONGARCH_CSR_EUEN) & CSR_EUEN_FPEN) != 0)
+			__asm __volatile("movgr2fcsr $fcsr0, %0" :: "r"(fcsr));
+		critical_exit();
 
 		call_trapsignal(td, SIGFPE, code, (void *)frame->tf_era,
 		    exception);

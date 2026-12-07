@@ -48,6 +48,7 @@
 #include <vm/vm_param.h>
 
 #include <machine/elf.h>
+#include <machine/fpe.h>
 #include <machine/frame.h>
 #include <machine/loongarchreg.h>
 #include <machine/md_var.h>
@@ -1063,59 +1064,52 @@ elf_cpu_parse_dynamic(caddr_t loadbase __unused, Elf_Dyn *dynamic __unused)
  * LSX/LASX register sets: expose vector state additively via
  * PT_GETREGSET/PT_SETREGSET (note numbers NT_LOONGARCH_LSX/LASX) and
  * core-dump notes.  Legacy PT_GETFPREGS / struct fpreg are unchanged.
- * Vector state lives in the trapframe's tf_vregs (32-byte slots); LSX uses
+ * Vector state lives in the PCB's pcb_vregs (32-byte slots); LSX uses
  * the low 16 bytes of each slot, LASX the full 32.
  */
 static bool
 loongarch_get_lsxregset(struct regset *rs, struct thread *td, void *buf,
     size_t *sizep)
 {
-	struct trapframe *tf;
+	struct pcb *pcb = td->td_pcb;
 	struct lsxreg *lr;
 	int i;
 
 	*sizep = sizeof(struct lsxreg);
 	if (buf == NULL)
-		return ((td->td_pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0);
-	if ((td->td_pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0) {
-		tf = td->td_frame;
+		return ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0);
+	if ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0) {
+		if (td == curthread) {
+			critical_enter();
+			fpe_state_save(td);
+			critical_exit();
+		}
 		lr = buf;
 		for (i = 0; i < 32; i++)
-			memcpy(&lr->xr_regs[i * 2], &tf->tf_vregs[i][0], 16);
+			memcpy(&lr->xr_regs[i * 2], &pcb->pcb_vregs[i][0], 16);
 	} else
 		memset(buf, 0, sizeof(struct lsxreg));
 	return (true);
-}
-
-static void
-loongarch_sync_vregs_to_fp(struct trapframe *tf)
-{
-	int i;
-
-	for (i = 0; i < 8; i++)
-		tf->fa[i] = tf->tf_vregs[i][0];
-	for (i = 0; i < 16; i++)
-		tf->ft[i] = tf->tf_vregs[8 + i][0];
-	for (i = 0; i < 8; i++)
-		tf->fs[i] = tf->tf_vregs[24 + i][0];
 }
 
 static bool
 loongarch_set_lsxregset(struct regset *rs, struct thread *td, void *buf,
     size_t size)
 {
-	struct trapframe *tf = td->td_frame;
+	struct pcb *pcb = td->td_pcb;
 	struct lsxreg *lr = buf;
 	int i;
 
+	critical_enter();
 	for (i = 0; i < 32; i++) {
-		memcpy(&tf->tf_vregs[i][0], &lr->xr_regs[i * 2], 16);
-		tf->tf_vregs[i][2] = 0;
-		tf->tf_vregs[i][3] = 0;
+		memcpy(&pcb->pcb_vregs[i][0], &lr->xr_regs[i * 2], 16);
+		pcb->pcb_vregs[i][2] = 0;
+		pcb->pcb_vregs[i][3] = 0;
 	}
-	loongarch_sync_vregs_to_fp(tf);
-	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
-	tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
+	pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
+	if (td == curthread)
+		fpe_state_load(td);
+	critical_exit();
 	return (true);
 }
 
@@ -1131,18 +1125,22 @@ static bool
 loongarch_get_lasxregset(struct regset *rs, struct thread *td, void *buf,
     size_t *sizep)
 {
-	struct trapframe *tf;
+	struct pcb *pcb = td->td_pcb;
 	struct lasxreg *lr;
 	int i;
 
 	*sizep = sizeof(struct lasxreg);
 	if (buf == NULL)
-		return ((td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0);
-	if ((td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0) {
-		tf = td->td_frame;
+		return ((pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0);
+	if ((pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0) {
+		if (td == curthread) {
+			critical_enter();
+			fpe_state_save(td);
+			critical_exit();
+		}
 		lr = buf;
 		for (i = 0; i < 32; i++)
-			memcpy(&lr->xr_regs[i * 4], &tf->tf_vregs[i][0], 32);
+			memcpy(&lr->xr_regs[i * 4], &pcb->pcb_vregs[i][0], 32);
 	} else
 		memset(buf, 0, sizeof(struct lasxreg));
 	return (true);
@@ -1152,16 +1150,18 @@ static bool
 loongarch_set_lasxregset(struct regset *rs, struct thread *td, void *buf,
     size_t size)
 {
-	struct trapframe *tf = td->td_frame;
+	struct pcb *pcb = td->td_pcb;
 	struct lasxreg *lr = buf;
 	int i;
 
+	critical_enter();
 	for (i = 0; i < 32; i++)
-		memcpy(&tf->tf_vregs[i][0], &lr->xr_regs[i * 4], 32);
-	loongarch_sync_vregs_to_fp(tf);
-	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
+		memcpy(&pcb->pcb_vregs[i][0], &lr->xr_regs[i * 4], 32);
+	pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 	    PCB_FP_LASX_STARTED;
-	tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN;
+	if (td == curthread)
+		fpe_state_load(td);
+	critical_exit();
 	return (true);
 }
 
