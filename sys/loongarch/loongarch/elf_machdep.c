@@ -1087,6 +1087,19 @@ loongarch_get_lsxregset(struct regset *rs, struct thread *td, void *buf,
 	return (true);
 }
 
+static void
+loongarch_sync_vregs_to_fp(struct trapframe *tf)
+{
+	int i;
+
+	for (i = 0; i < 8; i++)
+		tf->fa[i] = tf->tf_vregs[i][0];
+	for (i = 0; i < 16; i++)
+		tf->ft[i] = tf->tf_vregs[8 + i][0];
+	for (i = 0; i < 8; i++)
+		tf->fs[i] = tf->tf_vregs[24 + i][0];
+}
+
 static bool
 loongarch_set_lsxregset(struct regset *rs, struct thread *td, void *buf,
     size_t size)
@@ -1095,8 +1108,12 @@ loongarch_set_lsxregset(struct regset *rs, struct thread *td, void *buf,
 	struct lsxreg *lr = buf;
 	int i;
 
-	for (i = 0; i < 32; i++)
+	for (i = 0; i < 32; i++) {
 		memcpy(&tf->tf_vregs[i][0], &lr->xr_regs[i * 2], 16);
+		tf->tf_vregs[i][2] = 0;
+		tf->tf_vregs[i][3] = 0;
+	}
+	loongarch_sync_vregs_to_fp(tf);
 	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
 	tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
 	return (true);
@@ -1141,6 +1158,7 @@ loongarch_set_lasxregset(struct regset *rs, struct thread *td, void *buf,
 
 	for (i = 0; i < 32; i++)
 		memcpy(&tf->tf_vregs[i][0], &lr->xr_regs[i * 4], 32);
+	loongarch_sync_vregs_to_fp(tf);
 	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 	    PCB_FP_LASX_STARTED;
 	tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN;
