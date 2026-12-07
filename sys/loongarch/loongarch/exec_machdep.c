@@ -129,6 +129,7 @@ int
 set_fpregs(struct thread *td, struct fpreg *regs)
 {
 	struct trapframe *tf;
+	int i;
 
 	/*
 	 * Write FP state into the trapframe (what load_registers restores on
@@ -142,6 +143,11 @@ set_fpregs(struct thread *td, struct fpreg *regs)
 	memcpy(tf->fs, &regs->fpr[24], sizeof(tf->fs));
 	tf->fcc = regs->fcc;
 	tf->fcsr0 = regs->fcsr;
+	if ((tf->tf_euen & (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)) != 0) {
+		for (i = 0; i < 32; i++)
+			tf->tf_vregs[i][0] = regs->fpr[i];
+	}
+	tf->tf_euen |= CSR_EUEN_FPEN;
 	td->td_pcb->pcb_fpflags |= PCB_FP_STARTED;
 
 	return (0);
@@ -229,7 +235,8 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	memset(&td->td_md.md_watch, 0, sizeof(td->td_md.md_watch));
 	td->td_md.md_ss_active = 0;
 
-	pcb->pcb_fpflags &= ~PCB_FP_STARTED;
+	pcb->pcb_fpflags &= ~(PCB_FP_STARTED | PCB_FP_LSX_STARTED |
+	    PCB_FP_LASX_STARTED);
 }
 
 /* Sanity check these are the same size, they will be memcpy'd to and from */
@@ -381,6 +388,9 @@ set_fpcontext(struct thread *td, mcontext_t *mcp)
 		tf->fcc = mcp->mc_fpregs.fcc;
 		td->td_pcb->pcb_fpflags =
 		    mcp->mc_fpregs.fp_flags & PCB_FP_USERMASK;
+	} else {
+		td->td_pcb->pcb_fpflags &= ~(PCB_FP_STARTED |
+		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED);
 	}
 
 	critical_exit();
@@ -427,11 +437,20 @@ sys_sigreturn(struct thread *td, struct sigreturn_args *uap)
 			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
 		} else {
 			tf->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
-			for (int i = 0; i < 32; i++)
+			for (int i = 0; i < 32; i++) {
 				memcpy(tf->tf_vregs[i], sc.d_regs[i], 16);
+				tf->tf_vregs[i][2] = 0;
+				tf->tf_vregs[i][3] = 0;
+			}
 			td->td_pcb->pcb_fpflags |=
 			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
 		}
+		for (int i = 0; i < 8; i++)
+			tf->fa[i] = tf->tf_vregs[i][0];
+		for (int i = 0; i < 16; i++)
+			tf->ft[i] = tf->tf_vregs[8 + i][0];
+		for (int i = 0; i < 8; i++)
+			tf->fs[i] = tf->tf_vregs[24 + i][0];
 	}
 
 	/* Restore signal mask. */
@@ -488,11 +507,10 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	 * restores it so a handler that uses SIMD cannot clobber the preempted
 	 * thread's vectors.  The block rides along with the frame copyout.
 	 */
-	if ((td->td_pcb->pcb_fpflags &
-	    (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0) {
+	if ((tf->tf_euen & (CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)) != 0) {
 		frame.sf_simd.d_size = sizeof(frame.sf_simd);
 		frame.sf_simd.d_magic =
-		    (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
+		    (tf->tf_euen & CSR_EUEN_LASXEN) != 0 ?
 		    LOONGARCH_SIMD_MAGIC_LASX : LOONGARCH_SIMD_MAGIC_LSX;
 		for (int i = 0; i < 32; i++)
 			memcpy(frame.sf_simd.d_regs[i], tf->tf_vregs[i], 32);

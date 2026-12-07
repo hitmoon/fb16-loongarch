@@ -94,6 +94,52 @@ call_trapsignal(struct thread *td, int sig, int code, void *addr, int trapno)
 	trapsignal(td, &ksi);
 }
 
+static void
+trap_clear_fp(struct trapframe *frame)
+{
+
+	memset(frame->fa, 0, sizeof(frame->fa));
+	memset(frame->ft, 0, sizeof(frame->ft));
+	memset(frame->fs, 0, sizeof(frame->fs));
+	frame->fcsr0 = 0;
+	frame->fcc = 0;
+}
+
+static void
+trap_sync_fp_to_vregs(struct trapframe *frame, bool promote_lasx)
+{
+	int i;
+
+	if ((frame->tf_euen & CSR_EUEN_LSXEN) != 0) {
+		/*
+		 * LSX was already active, so save_registers stored $vr0..$vr31
+		 * into tf_vregs[i][0..1].  When upgrading to LASX, clear the
+		 * upper 128 bits so no stale state leaks into $xr0..$xr31.
+		 */
+		if (promote_lasx) {
+			for (i = 0; i < 32; i++) {
+				frame->tf_vregs[i][2] = 0;
+				frame->tf_vregs[i][3] = 0;
+			}
+		}
+		return;
+	}
+
+	/*
+	 * LSX was disabled on trap entry, so save_registers skipped vst/xvst.
+	 * Zero all vector lanes first, then mirror scalar $f0..$f31 into the
+	 * low 64 bits of each vector slot so load_registers' vld/xvld preserves
+	 * live scalar FP registers instead of clobbering them with zeros.
+	 */
+	memset(frame->tf_vregs, 0, sizeof(frame->tf_vregs));
+	for (i = 0; i < 8; i++)
+		frame->tf_vregs[i][0] = frame->fa[i];
+	for (i = 0; i < 16; i++)
+		frame->tf_vregs[8 + i][0] = frame->ft[i];
+	for (i = 0; i < 8; i++)
+		frame->tf_vregs[24 + i][0] = frame->fs[i];
+}
+
 int
 cpu_fetch_syscall_args(struct thread *td)
 {
@@ -486,25 +532,33 @@ do_trap_user(struct trapframe *frame)
 		 * re-enable it here.  STARTED only gates whether
 		 * this is the first time the thread uses FPU.
 		 */
-		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0)
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
+			trap_clear_fp(frame);
 			pcb->pcb_fpflags |= PCB_FP_STARTED;
+		}
 		frame->tf_euen |= CSR_EUEN_FPEN;
 		break;
 	case EXCCODE_LSXDIS:
 		/*
-		 * LSX (128-bit SIMD) disabled: enable LSX+FP and retry.
-		 * Vector state is saved/restored from tf_vregs by exception.S;
-		 * first use finds it zeroed (exec_setregs memsets the
-		 * trapframe).
+		 * LSX (128-bit SIMD) disabled: promote any live scalar FP
+		 * registers into the low 64 bits of tf_vregs before enabling
+		 * LSX so load_registers' vld does not clobber $f0..$f31.
 		 */
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0)
+			trap_clear_fp(frame);
+		trap_sync_fp_to_vregs(frame, false);
 		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
 		frame->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN;
 		break;
 	case EXCCODE_LASXDIS:
 		/*
-		 * LASX (256-bit SIMD) disabled: enable LASX (which implies
-		 * LSX+FP) and retry.
+		 * LASX (256-bit SIMD) disabled: preserve live scalar FP or
+		 * 128-bit LSX lanes in tf_vregs and zero the newly enabled
+		 * upper bits before enabling LASX.
 		 */
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0)
+			trap_clear_fp(frame);
+		trap_sync_fp_to_vregs(frame, true);
 		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 		    PCB_FP_LASX_STARTED;
 		frame->tf_euen |= CSR_EUEN_FPEN | CSR_EUEN_LSXEN |
