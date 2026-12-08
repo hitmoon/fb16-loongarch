@@ -117,6 +117,10 @@ struct profile_probe_percpu;
 #define	PROF_ARTIFICIAL_FRAMES	12
 #endif
 
+#ifdef __loongarch__
+#define	PROF_ARTIFICIAL_FRAMES	12
+#endif
+
 typedef struct profile_probe {
 	dtrace_id_t	prof_id;
 	int		prof_kind;

@@ -15,6 +15,9 @@ CFLAGS+=	-I${SYSDIR}/cddl/contrib/opensolaris/uts/intel
 .elif ${MACHINE_CPUARCH} == "powerpc"
 CFLAGS+=	-I${SYSDIR}/cddl/contrib/opensolaris/uts/powerpc
 .PATH:		${SYSDIR}/cddl/contrib/opensolaris/uts/powerpc/dtrace
+.elif ${MACHINE_CPUARCH} == "loongarch"
+CFLAGS+=	-I${SYSDIR}/cddl/contrib/opensolaris/uts/loongarch
+.PATH:		${SYSDIR}/cddl/contrib/opensolaris/uts/loongarch/dtrace
 .endif
 
 .PATH:		${SYSDIR}/contrib/openzfs/module/zfs

@@ -65,12 +65,83 @@ dt_pid_create_entry_probe(struct ps_prochandle *P, dtrace_hdl_t *dtp,
 
 int
 dt_pid_create_return_probe(struct ps_prochandle *P, dtrace_hdl_t *dtp,
-    fasttrap_probe_spec_t *ftp, const GElf_Sym *symp, uint64_t *stret)
+    fasttrap_probe_spec_t *ftp, const GElf_Sym *symp, uint64_t *stret __unused)
 {
+	uint32_t *text;
+	uint64_t target;
+	uint32_t insn, v;
+	int64_t offs;
+	size_t i, ninsns;
 
-	dt_dprintf("%s: unimplemented\n", __func__);
+	if (symp->st_size < 4 || (symp->st_size & 3) != 0)
+		return (0);
 
-	return (DT_PROC_ERR);
+	if ((text = malloc(symp->st_size)) == NULL) {
+		dt_dprintf("malloc() failed\n");
+		return (DT_PROC_ERR);
+	}
+
+	if (Pread(P, text, symp->st_size, symp->st_value) !=
+	    (ssize_t)symp->st_size) {
+		dt_dprintf("Pread() failed\n");
+		free(text);
+		return (DT_PROC_ERR);
+	}
+
+	ftp->ftps_type = DTFTP_RETURN;
+	ftp->ftps_pc = (uintptr_t)symp->st_value;
+	ftp->ftps_size = (size_t)symp->st_size;
+	ftp->ftps_noffs = 0;
+
+	ninsns = symp->st_size / 4;
+	for (i = 0; i < ninsns; i++) {
+		insn = text[i];
+
+		/* ret: jirl $zero, $ra, 0 */
+		if (insn == 0x4c000020u) {
+			dt_dprintf("return at offset %zx\n", i * 4);
+			ftp->ftps_offs[ftp->ftps_noffs++] = i * 4;
+			continue;
+		}
+
+		/*
+		 * Indirect jump/tail-call: jirl $zero, $rj, offs16.
+		 * Intra-function jump-table branches are filtered at runtime by
+		 * fasttrap_return_common().
+		 */
+		if ((insn & 0xfc00001fu) == 0x4c000000u) {
+			dt_dprintf("indirect jump return candidate at %zx\n",
+			    i * 4);
+			ftp->ftps_offs[ftp->ftps_noffs++] = i * 4;
+			continue;
+		}
+
+		/* Direct tail-call: b offs26 outside the function bounds. */
+		if ((insn & 0xfc000000u) == 0x50000000u) {
+			v = ((insn >> 10) & 0xffffu) |
+			    ((insn & 0x3ffu) << 16);
+			offs = (int64_t)((int32_t)(v ^ (1u << 25)) -
+			    (int32_t)(1u << 25)) << 2;
+			target = symp->st_value + (uint64_t)i * 4 +
+			    (uint64_t)offs;
+			if (target < symp->st_value ||
+			    target >= symp->st_value + symp->st_size) {
+				dt_dprintf("tail-call return at %zx\n", i * 4);
+				ftp->ftps_offs[ftp->ftps_noffs++] = i * 4;
+			}
+		}
+	}
+
+	free(text);
+	if (ftp->ftps_noffs > 0) {
+		if (ioctl(dtp->dt_ftfd, FASTTRAPIOC_MAKEPROBE, ftp) != 0) {
+			dt_dprintf("fasttrap probe creation ioctl failed: %s\n",
+			    strerror(errno));
+			return (dt_set_errno(dtp, errno));
+		}
+	}
+
+	return (ftp->ftps_noffs);
 }
 
 /*ARGSUSED*/

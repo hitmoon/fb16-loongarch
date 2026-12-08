@@ -117,6 +117,7 @@ CFLAGS+=	-I${OPENSOLARIS_SYS_DISTDIR}/uts/arm
 .elif ${MACHINE_CPUARCH} == "loongarch"
 CFLAGS+=	-I${OPENSOLARIS_SYS_DISTDIR}/uts/loongarch
 .PATH:		${SRCTOP}/cddl/contrib/opensolaris/lib/libdtrace/loongarch
+.PATH:		${SRCTOP}/sys/cddl/dev/dtrace/loongarch
 .elif ${MACHINE_CPUARCH} == "powerpc"
 CFLAGS+=	-I${OPENSOLARIS_SYS_DISTDIR}/uts/powerpc
 .PATH:		${SRCTOP}/cddl/contrib/opensolaris/lib/libdtrace/powerpc
@@ -143,6 +144,11 @@ DSRCS+=		regs_riscv.d
 .if ${MACHINE_CPUARCH} == "aarch64"
 SRCS+=		instr_size.c
 DSRCS+=		regs_aarch64.d
+.endif
+
+.if ${MACHINE_CPUARCH} == "loongarch"
+SRCS+=		instr_size.c
+DSRCS+=		regs_loongarch.d
 .endif
 
 YFLAGS+=-d

@@ -245,7 +245,7 @@ prepare_elf32(dtrace_hdl_t *dtp, const dof_hdr_t *dof, dof_elf32_t *dep)
 #elif defined(__loongarch__)
 			rel->r_offset = s->dofs_offset + dofr[j].dofr_offset;
 			rel->r_info = ELF32_R_INFO(count + dep->de_global,
-			    R_LARCH_32);
+			    R_LARCH_32_PCREL);
 #else
 #error unknown ISA
 #endif
@@ -432,7 +432,7 @@ prepare_elf64(dtrace_hdl_t *dtp, const dof_hdr_t *dof, dof_elf64_t *dep)
 #elif defined(__loongarch__)
 			rel->r_offset = s->dofs_offset + dofr[j].dofr_offset;
 			rel->r_info = ELF64_R_INFO(count + dep->de_global,
-			    R_LARCH_64);
+			    R_LARCH_64_PCREL);
 #else
 #error unknown ISA
 #endif
@@ -546,6 +546,14 @@ dump_elf32(dtrace_hdl_t *dtp, const dof_hdr_t *dof, int fd)
 #endif
 #elif defined(__loongarch__)
 	elf_file.ehdr.e_machine = EM_LOONGARCH;
+	elf_file.ehdr.e_flags = EF_LOONGARCH_OBJABI_V1;
+#if defined(__loongarch_soft_float)
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_SOFT_FLOAT;
+#elif defined(__loongarch_single_float)
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_SINGLE_FLOAT;
+#else
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_DOUBLE_FLOAT;
+#endif
 #endif
 	elf_file.ehdr.e_version = EV_CURRENT;
 	elf_file.ehdr.e_shoff = sizeof (Elf32_Ehdr);
@@ -709,6 +717,14 @@ dump_elf64(dtrace_hdl_t *dtp, const dof_hdr_t *dof, int fd)
 #endif
 #elif defined(__loongarch__)
 	elf_file.ehdr.e_machine = EM_LOONGARCH;
+	elf_file.ehdr.e_flags = EF_LOONGARCH_OBJABI_V1;
+#if defined(__loongarch_soft_float)
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_SOFT_FLOAT;
+#elif defined(__loongarch_single_float)
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_SINGLE_FLOAT;
+#else
+	elf_file.ehdr.e_flags |= EF_LOONGARCH_ABI_DOUBLE_FLOAT;
+#endif
 #endif
 	elf_file.ehdr.e_version = EV_CURRENT;
 	elf_file.ehdr.e_shoff = sizeof (Elf64_Ehdr);
@@ -1167,12 +1183,13 @@ dt_modtext(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
 }
 
 #elif defined(__loongarch__)
-/*
- * LoongArch uses pcaddu12i + jirl for long calls.  For now provide a
- * minimal stub implementation so that the library can be linked.
- */
-#define	DT_OP_NOP		0x03400000  /* andi $zero, $zero, 0 */
-#define	DT_OP_RET		0x4c000020  /* jirl $zero, $ra, 0 */
+#define	DT_OP_NOP		0x03400000u /* andi $zero, $zero, 0 */
+#define	DT_OP_RET		0x4c000020u /* jirl $zero, $ra, 0 */
+#define	DT_OP_CLR_A0		0x00150004u /* or $a0, $zero, $zero */
+#define	DT_OP_IS_B(op)		(((op) & 0xfc000000u) == 0x50000000u)
+#define	DT_OP_IS_BL(op)		(((op) & 0xfc000000u) == 0x54000000u)
+#define	DT_OP_IS_PCADDU18I(op)	(((op) & 0xfe000000u) == 0x1e000000u)
+#define	DT_OP_IS_JIRL(op)	(((op) & 0xfc000000u) == 0x4c000000u)
 #define	DT_REL_NONE		R_LARCH_NONE
 
 static int
@@ -1180,6 +1197,7 @@ dt_modtext(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
     uint32_t *off)
 {
 	uint32_t *ip;
+	uint32_t rtype;
 
 	/*
 	 * Ensure that the offset is aligned on an instruction boundary.
@@ -1188,28 +1206,76 @@ dt_modtext(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
 		return (-1);
 
 	/*
-	 * We only know about some specific relocation types.
+	 * We only know about some specific relocation types. We also recognize
+	 * R_LARCH_NONE for incremental re-linking of previously processed
+	 * object files.
 	 */
-	if (GELF_R_TYPE(rela->r_info) != R_LARCH_NONE)
+	rtype = GELF_R_TYPE(rela->r_info);
+	if (rtype != R_LARCH_B26 &&
+	    rtype != R_LARCH_CALL36 &&
+	    rtype != R_LARCH_NONE)
 		return (-1);
 
 	ip = (uint32_t *)(p + rela->r_offset);
 
 	/*
-	 * We may have already processed this object file in an earlier linker
-	 * invocation. Check to see if the present instruction sequence matches
-	 * the one we would install below.
+	 * Check to see if this object file has already been processed by an
+	 * earlier linker invocation.
 	 */
-	if (ip[0] == DT_OP_NOP || ip[0] == DT_OP_RET)
+	if (!isenabled) {
+		if (ip[0] == DT_OP_NOP || ip[0] == DT_OP_RET)
+			return (0);
+	} else {
+		if (ip[0] == DT_OP_CLR_A0)
+			return (0);
+	}
+
+	if (rtype == R_LARCH_B26) {
+		if (DT_OP_IS_BL(ip[0])) {
+			ip[0] = isenabled ? DT_OP_CLR_A0 : DT_OP_NOP;
+			return (0);
+		}
+		if (DT_OP_IS_B(ip[0])) {
+			if (isenabled) {
+				dt_dprintf("tail call to is-enabled probe at "
+				    "%llx\n", (u_longlong_t)rela->r_offset);
+				return (-1);
+			}
+			ip[0] = DT_OP_RET;
+			return (0);
+		}
+		dt_dprintf("found %x instead of b/bl instruction at %llx\n",
+		    ip[0], (u_longlong_t)rela->r_offset);
+		return (-1);
+	}
+
+	if (rtype == R_LARCH_CALL36) {
+		int is_call;
+
+		if (!DT_OP_IS_PCADDU18I(ip[0]) || !DT_OP_IS_JIRL(ip[1])) {
+			dt_dprintf("found %x %x instead of pcaddu18i+jirl at "
+			    "%llx\n", ip[0], ip[1],
+			    (u_longlong_t)rela->r_offset);
+			return (-1);
+		}
+
+		is_call = (ip[1] & 0x1fu) != 0;
+		if (isenabled) {
+			if (!is_call) {
+				dt_dprintf("tail call to is-enabled probe at "
+				    "%llx\n", (u_longlong_t)rela->r_offset);
+				return (-1);
+			}
+			ip[0] = DT_OP_CLR_A0;
+			ip[1] = DT_OP_NOP;
+		} else {
+			ip[0] = DT_OP_NOP;
+			ip[1] = is_call ? DT_OP_NOP : DT_OP_RET;
+		}
 		return (0);
+	}
 
-	/*
-	 * XXX: Placeholder. Proper instruction modification needs to be
-	 * implemented when full dtrace support for LoongArch is added.
-	 */
-	ip[0] = DT_OP_NOP;
-
-	return (0);
+	return (-1);
 }
 
 #else

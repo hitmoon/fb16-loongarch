@@ -18,7 +18,7 @@ SUBDIR+=	kinst
 .if ${MACHINE_CPUARCH} == "riscv" || ${MACHINE_CPUARCH} == "aarch64"
 SUBDIR+=	kinst
 .endif
-.if ${MACHINE_CPUARCH} == "powerpc"
+.if ${MACHINE_CPUARCH} == "powerpc" || ${MACHINE_CPUARCH} == "loongarch"
 SUBDIR+=	fasttrap
 .endif
 .if ${MACHINE_CPUARCH} == "amd64" || \
