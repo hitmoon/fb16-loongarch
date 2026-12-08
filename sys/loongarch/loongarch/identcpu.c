@@ -12,6 +12,7 @@
 #include <sys/ctype.h>
 #include <sys/kernel.h>
 #include <sys/pcpu.h>
+#include <sys/smp.h>
 #include <sys/sysctl.h>
 
 #include <machine/cpu.h>
@@ -35,6 +36,13 @@ register_t mvendorid;	/* The CPU's vendor ID */
 register_t marchid;	/* The architecture ID */
 
 struct cpu_desc cpu_desc[MAXCPU];
+
+bool __read_frequently lamcas_supported = false;
+static bool allow_lamcas = true;
+SYSCTL_BOOL(_machdep, OID_AUTO, allow_lamcas, CTLFLAG_RDTUN,
+    &allow_lamcas, 0, "Allow use of LAMCAS atomic instructions");
+SYSCTL_BOOL(_machdep, OID_AUTO, lamcas_supported, CTLFLAG_RD,
+    &lamcas_supported, 0, "Whether LAMCAS atomic instructions are enabled");
 
 /*
  * Micro-architecture tables.
@@ -123,6 +131,8 @@ static void cpu_probe_common(struct cpuinfo_loongarch *c)
 		c->options |= LOONGARCH_CPU_LVZ;
 		c->hwcap |= HWCAP_LOONGARCH_LVZ;
 	}
+	if (config & CPUCFG2_LAMCAS)
+		c->options |= LOONGARCH_CPU_LAMCAS;
 #ifdef CONFIG_CPU_HAS_LBT
 	if (config & CPUCFG2_X86BT) {
 		c->options |= LOONGARCH_CPU_LBT_X86;
@@ -290,3 +300,25 @@ printcpuinfo(u_int cpu)
 	if (cpu == 0)
 		printf("  marchid=%#lx\n", marchid);
 }
+
+static void
+identify_cpu_sysinit(void *dummy __unused)
+{
+	int cpu;
+	bool lamcas;
+
+	lamcas = allow_lamcas;
+	CPU_FOREACH(cpu) {
+		if ((cpu_desc[cpu].cpuinfo.options & LOONGARCH_CPU_LAMCAS) == 0) {
+			lamcas = false;
+			break;
+		}
+	}
+	if (lamcas) {
+		lamcas_supported = true;
+		if (bootverbose)
+			printf("Enabling LAMCAS atomics in the kernel\n");
+	}
+}
+SYSINIT(identify_cpu, SI_SUB_CPU, SI_ORDER_FOURTH,
+    identify_cpu_sysinit, NULL);

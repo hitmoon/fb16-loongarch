@@ -29,6 +29,18 @@
 
 #include <sys/atomic_common.h>
 
+#ifdef _KERNEL
+extern _Bool lamcas_supported;
+#endif
+
+#if defined(__loongarch_lamcas)
+#define	_ATOMIC_LAMCAS_SUPPORTED	1
+#elif defined(_KERNEL)
+#define	_ATOMIC_LAMCAS_SUPPORTED	lamcas_supported
+#else
+#define	_ATOMIC_LAMCAS_SUPPORTED	0
+#endif
+
 /*
  * Hint encoding:
  *
@@ -83,12 +95,6 @@
 
 #define fence() c_sync()
 
-static __inline int atomic_cmpset_8(__volatile uint8_t *, uint8_t, uint8_t);
-static __inline int atomic_fcmpset_8(__volatile uint8_t *, uint8_t *, uint8_t);
-static __inline int atomic_cmpset_16(__volatile uint16_t *, uint16_t, uint16_t);
-static __inline int atomic_fcmpset_16(__volatile uint16_t *, uint16_t *,
-    uint16_t);
-
 /*
  * All 32-bit and 64-bit set/clear/add/subtract primitives below use _db AMOs,
  * which already provide full before-and-after memory ordering.
@@ -105,53 +111,6 @@ atomic_##NAME##_rel_##WIDTH(__volatile uint##WIDTH##_t *p, uint##WIDTH##_t v)\
 {									\
 	atomic_##NAME##_##WIDTH(p, v);					\
 }
-
-#define	ATOMIC_CMPSET_ACQ_REL(WIDTH)				\
-static __inline  int							\
-atomic_cmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
-    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
-{									\
-	int retval;							\
-									\
-	retval = atomic_cmpset_##WIDTH(p, cmpval, newval);		\
-	if (retval)							\
-		ldacq_mb();						\
-	return (retval);						\
-}									\
-									\
-static __inline  int							\
-atomic_cmpset_rel_##WIDTH(__volatile uint##WIDTH##_t *p,		\
-    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
-{									\
-	strel_mb();							\
-	return (atomic_cmpset_##WIDTH(p, cmpval, newval));		\
-}
-
-#define	ATOMIC_FCMPSET_ACQ_REL(WIDTH)				\
-static __inline  int							\
-atomic_fcmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
-    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
-{									\
-	int retval;							\
-									\
-	retval = atomic_fcmpset_##WIDTH(p, cmpval, newval);		\
-	if (retval)							\
-		ldacq_mb();						\
-	return (retval);						\
-}									\
-									\
-static __inline  int							\
-atomic_fcmpset_rel_##WIDTH(__volatile uint##WIDTH##_t *p,		\
-    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
-{									\
-	strel_mb();							\
-	return (atomic_fcmpset_##WIDTH(p, cmpval, newval));		\
-}
-
-ATOMIC_CMPSET_ACQ_REL(8);
-ATOMIC_FCMPSET_ACQ_REL(8);
-ATOMIC_CMPSET_ACQ_REL(16);
-ATOMIC_FCMPSET_ACQ_REL(16);
 
 #define	atomic_cmpset_char		atomic_cmpset_8
 #define	atomic_cmpset_acq_char		atomic_cmpset_acq_8
@@ -220,53 +179,175 @@ atomic_clear_32(volatile uint32_t *p, uint32_t val)
 }
 
 static __inline int
-atomic_cmpset_32(volatile uint32_t *p, uint32_t cmpval, uint32_t newval)
-{
-	uint32_t tmp;
-	int res;
-
-	__asm __volatile(
-			"li.w   %1, 0\n"	/* Preset to fail */
-		"0:"
-			"ll.w %0, %2\n"		/* tmp = *p */
-			"bne  %0, %z3, 1f\n"	/* cmpval == *p ? */
-			"move %1, %z4\n"
-			"sc.w %1, %2\n"		/* *p = newval */
-			"beqz %1, 0b\n"		/* loop */
-		"1:"
-			__WEAK_LLSC_MB
-			: "=&r" (tmp), "=&r" (res), "+ZB" (*p)
-			: "rJ" ((long)(int32_t)cmpval), "rJ" (newval)
-			: "memory");
-
-	return (res);
-}
-
+atomic_cmpset_32(volatile uint32_t *, uint32_t, uint32_t);
 static __inline int
-atomic_fcmpset_32(volatile uint32_t *p, uint32_t *cmpval, uint32_t newval)
-{
-	uint32_t tmp;
-	int res;
+atomic_cmpset_acq_32(volatile uint32_t *, uint32_t, uint32_t);
+static __inline int
+atomic_cmpset_rel_32(volatile uint32_t *, uint32_t, uint32_t);
+static __inline int
+atomic_fcmpset_32(volatile uint32_t *, uint32_t *, uint32_t);
+static __inline int
+atomic_fcmpset_acq_32(volatile uint32_t *, uint32_t *, uint32_t);
+static __inline int
+atomic_fcmpset_rel_32(volatile uint32_t *, uint32_t *, uint32_t);
+static __inline int
+atomic_cmpset_64(volatile uint64_t *, uint64_t, uint64_t);
+static __inline int
+atomic_cmpset_acq_64(volatile uint64_t *, uint64_t, uint64_t);
+static __inline int
+atomic_cmpset_rel_64(volatile uint64_t *, uint64_t, uint64_t);
+static __inline int
+atomic_fcmpset_64(volatile uint64_t *, uint64_t *, uint64_t);
+static __inline int
+atomic_fcmpset_acq_64(volatile uint64_t *, uint64_t *, uint64_t);
+static __inline int
+atomic_fcmpset_rel_64(volatile uint64_t *, uint64_t *, uint64_t);
 
-	__asm __volatile(
-			"li.w   %1, 0\n"	/* Preset to fail */
-		"0:"
-			"ll.w   %0, %2\n"	/* Load old value */
-			"bne    %0, %z4, 1f\n"	/* Compare */
-			"move   %1, %z5\n"	/* newval to res */
-			"sc.w   %1, %2\n"	/* Try to store new value */
-			"beqz   %1, 0b\n"	/* Retry on sc failure */
-			"b      2f\n"
-		"1:"
-			"st.w   %0, %3\n"	/* Save old value */
-		"2:"
-			__WEAK_LLSC_MB
-			: "=&r" (tmp), "=&r" (res), "+ZB" (*p), "+ZB" (*cmpval)
-			: "rJ" ((long)(int32_t)*cmpval), "rJ" (newval)
-			: "memory");
+#define	_CMP_CAST_32(x)	((long)(int32_t)(x))
+#define	_CMP_CAST_64(x)	(x)
 
-	return (res);
+#if defined(__loongarch_lamcas) || defined(_KERNEL)
+/*
+ * amcas_db.* provides full before-and-after memory ordering (satisfying
+ * relaxed, acquire, and release without extra dbar) and avoids the LA664
+ * non-DB AMO erratum.  "+&r" guarantees rd != rj, rd != rk, and rd != $zero.
+ */
+#define	_ATOMIC_CMPSET_LAMCAS_IMPL(WIDTH, W)				\
+static __inline int							\
+atomic_cmpset_##WIDTH##_lamcas(volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	uint##WIDTH##_t old;						\
+									\
+	old = cmpval;							\
+	__asm __volatile("amcas_db." #W " %0, %2, %1"			\
+	    : "+&r" (old), "+ZB" (*p)					\
+	    : "r" (newval)						\
+	    : "memory");						\
+									\
+	return (old == cmpval);						\
 }
+
+#define	_ATOMIC_FCMPSET_LAMCAS_IMPL(WIDTH, W)				\
+static __inline int							\
+atomic_fcmpset_##WIDTH##_lamcas(volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	uint##WIDTH##_t old, orig;					\
+									\
+	orig = old = *cmpval;						\
+	__asm __volatile("amcas_db." #W " %0, %2, %1"			\
+	    : "+&r" (old), "+ZB" (*p)					\
+	    : "r" (newval)						\
+	    : "memory");						\
+									\
+	if (__predict_true(old == orig))				\
+		return (1);						\
+	*cmpval = old;							\
+	return (0);							\
+}
+
+#define	_ATOMIC_CMPSET_DISPATCH(WIDTH, BAR)				\
+	if (__predict_true(_ATOMIC_LAMCAS_SUPPORTED))			\
+		return (atomic_cmpset_##WIDTH##_lamcas(p, cmpval,	\
+		    newval));
+#define	_ATOMIC_FCMPSET_DISPATCH(WIDTH, BAR)				\
+	if (__predict_true(_ATOMIC_LAMCAS_SUPPORTED))			\
+		return (atomic_fcmpset_##WIDTH##_lamcas(p, cmpval,	\
+		    newval));
+#else
+#define	_ATOMIC_CMPSET_DISPATCH(WIDTH, BAR)
+#define	_ATOMIC_FCMPSET_DISPATCH(WIDTH, BAR)
+#endif
+
+#define	_ATOMIC_CMPSET_IMPL(WIDTH, W, RES_TYPE, CMP_CAST, BAR, PRE_BAR, SUCC_BAR) \
+static __inline int							\
+atomic_cmpset_##BAR##WIDTH##_llsc(volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	uint##WIDTH##_t tmp;						\
+	RES_TYPE res;							\
+									\
+	__asm __volatile(						\
+			PRE_BAR						\
+			"li." #W " %1, 0\n"	/* Preset to fail */	\
+		"0:\n"							\
+			"ll." #W " %0, %2\n"	/* tmp = *p */		\
+			"bne  %0, %z3, 1f\n"	/* cmpval == *p ? */	\
+			"move %1, %z4\n"				\
+			"sc." #W " %1, %2\n"	/* *p = newval */	\
+			"beqz %1, 0b\n"		/* loop */		\
+			SUCC_BAR					\
+			"b    2f\n"					\
+		"1:\n"							\
+			__WEAK_LLSC_MB					\
+		"2:\n"							\
+			: "=&r" (tmp), "=&r" (res), "+ZB" (*p)		\
+			: "rJ" (CMP_CAST(cmpval)), "rJ" (newval)	\
+			: "memory");					\
+									\
+	return (res);							\
+}									\
+									\
+static __inline int							\
+atomic_cmpset_##BAR##WIDTH(volatile uint##WIDTH##_t *p,			\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_CMPSET_DISPATCH(WIDTH, BAR)				\
+	return (atomic_cmpset_##BAR##WIDTH##_llsc(p, cmpval, newval));	\
+}
+
+#define	_ATOMIC_FCMPSET_IMPL(WIDTH, W, RES_TYPE, CMP_CAST, BAR, PRE_BAR, SUCC_BAR) \
+static __inline int							\
+atomic_fcmpset_##BAR##WIDTH##_llsc(volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	uint##WIDTH##_t old, tmp;					\
+	RES_TYPE res;							\
+									\
+	old = *cmpval;							\
+	__asm __volatile(						\
+			PRE_BAR						\
+			"li." #W " %1, 0\n"	/* Preset to fail */	\
+		"0:\n"							\
+			"ll." #W " %0, %2\n"	/* Load old value */	\
+			"bne  %0, %z3, 1f\n"	/* Compare */		\
+			"move %1, %z4\n"	/* newval to res */	\
+			"sc." #W " %1, %2\n"	/* Try to store */	\
+			"beqz %1, 0b\n"		/* Retry on sc fail */	\
+			SUCC_BAR					\
+			"b    2f\n"					\
+		"1:\n"							\
+			__WEAK_LLSC_MB					\
+		"2:\n"							\
+			: "=&r" (tmp), "=&r" (res), "+ZB" (*p)		\
+			: "rJ" (CMP_CAST(old)), "rJ" (newval)		\
+			: "memory");					\
+									\
+	if (__predict_false(!res))					\
+		*cmpval = tmp;						\
+	return (res);							\
+}									\
+									\
+static __inline int							\
+atomic_fcmpset_##BAR##WIDTH(volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_FCMPSET_DISPATCH(WIDTH, BAR)				\
+	return (atomic_fcmpset_##BAR##WIDTH##_llsc(p, cmpval, newval));	\
+}
+
+#if defined(__loongarch_lamcas) || defined(_KERNEL)
+_ATOMIC_CMPSET_LAMCAS_IMPL(32, w)
+_ATOMIC_FCMPSET_LAMCAS_IMPL(32, w)
+#endif
+_ATOMIC_CMPSET_IMPL(32, w, int, _CMP_CAST_32, , "", "")
+_ATOMIC_CMPSET_IMPL(32, w, int, _CMP_CAST_32, acq_, "", "\tdbar 0x14\n")
+_ATOMIC_CMPSET_IMPL(32, w, int, _CMP_CAST_32, rel_, "\tdbar 0x12\n", "")
+
+_ATOMIC_FCMPSET_IMPL(32, w, uint32_t, _CMP_CAST_32, , "", "")
+_ATOMIC_FCMPSET_IMPL(32, w, uint32_t, _CMP_CAST_32, acq_, "", "\tdbar 0x14\n")
+_ATOMIC_FCMPSET_IMPL(32, w, uint32_t, _CMP_CAST_32, rel_, "\tdbar 0x12\n", "")
 
 static __inline uint32_t
 atomic_fetchadd_32(volatile uint32_t *p, uint32_t val)
@@ -340,9 +421,6 @@ ATOMIC_ACQ_REL(set, 32)
 ATOMIC_ACQ_REL(clear, 32)
 ATOMIC_ACQ_REL(add, 32)
 ATOMIC_ACQ_REL(subtract, 32)
-
-ATOMIC_CMPSET_ACQ_REL(32);
-ATOMIC_FCMPSET_ACQ_REL(32);
 
 static __inline uint32_t
 atomic_load_acq_32(const volatile uint32_t *p)
@@ -425,54 +503,22 @@ atomic_clear_64(volatile uint64_t *p, uint64_t val)
 			: "memory");
 }
 
-static __inline int
-atomic_cmpset_64(volatile uint64_t *p, uint64_t cmpval, uint64_t newval)
-{
-	uint64_t tmp;
-	uint64_t res;
+#if defined(__loongarch_lamcas) || defined(_KERNEL)
+_ATOMIC_CMPSET_LAMCAS_IMPL(64, d)
+_ATOMIC_FCMPSET_LAMCAS_IMPL(64, d)
+#endif
+_ATOMIC_CMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, , "", "")
+_ATOMIC_CMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, acq_, "", "\tdbar 0x14\n")
+_ATOMIC_CMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, rel_, "\tdbar 0x12\n", "")
 
-	__asm __volatile(
-			"li.d %1, 0\n"		/* Preset to fail */
-		"0:"
-			"ll.d %0, %2\n"		/* tmp = *p */
-			"bne  %0, %z3, 1f\n"	/* *p == cmpval */
-			"move %1, %z4\n"
-			"sc.d %1, %2\n"		/* *p = newval */
-			"beqz %1, 0b\n"
-		"1:"
-			__WEAK_LLSC_MB
-			: "=&r" (tmp), "=&r" (res), "+ZB" (*p)
-			: "rJ" (cmpval), "rJ" (newval)
-			: "memory");
+_ATOMIC_FCMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, , "", "")
+_ATOMIC_FCMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, acq_, "", "\tdbar 0x14\n")
+_ATOMIC_FCMPSET_IMPL(64, d, uint64_t, _CMP_CAST_64, rel_, "\tdbar 0x12\n", "")
 
-	return (res);
-}
-
-static __inline int
-atomic_fcmpset_64(volatile uint64_t *p, uint64_t *cmpval, uint64_t newval)
-{
-	uint64_t tmp;
-	uint64_t res;
-
-	__asm __volatile(
-			"li.d   %1, 0\n"	/* Preset to fail */
-		"0:"
-			"ll.d   %0, %2\n"	/* Load old value */
-			"bne    %0, %z4, 1f\n"	/* Compare */
-			"move   %1, %z5\n"
-			"sc.d   %1, %2\n"	/* Try to store new value */
-			"beqz   %1, 0b\n"	/* Retry on sc failure */
-			"b      2f\n"
-		"1:"
-			"st.d   %0, %3\n"	/* Save old value */
-		"2:"
-			__WEAK_LLSC_MB
-			: "=&r" (tmp), "=&r" (res), "+ZB" (*p), "+ZB" (*cmpval)
-			: "rJ" (*cmpval), "rJ" (newval)
-			: "memory");
-
-	return (res);
-}
+#undef _ATOMIC_FCMPSET_IMPL
+#undef _ATOMIC_CMPSET_IMPL
+#undef _CMP_CAST_64
+#undef _CMP_CAST_32
 
 static __inline uint64_t
 atomic_fetchadd_64(volatile uint64_t *p, uint64_t val)
@@ -588,9 +634,6 @@ ATOMIC_ACQ_REL(clear, 64)
 ATOMIC_ACQ_REL(add, 64)
 ATOMIC_ACQ_REL(subtract, 64)
 
-ATOMIC_CMPSET_ACQ_REL(64);
-ATOMIC_FCMPSET_ACQ_REL(64);
-
 /* amor_db.d / amand_db.d already provide full barrier ordering. */
 static __inline int
 atomic_testandset_acq_64(volatile uint64_t *p, u_int val)
@@ -688,7 +731,7 @@ static __inline void
 atomic_thread_fence_seq_cst(void)
 {
 
-	mb();
+	__smp_mb();
 }
 
 #define	atomic_add_rel_long		atomic_add_rel_64
@@ -711,6 +754,124 @@ atomic_thread_fence_seq_cst(void)
 #define	atomic_testandclear_rel_ptr	atomic_testandclear_rel_64
 #define	atomic_testandset_rel_ptr	atomic_testandset_rel_64
 
+#define	atomic_cmpset_8		atomic_cmpset_8
+#define	atomic_fcmpset_8	atomic_fcmpset_8
+#define	atomic_cmpset_16	atomic_cmpset_16
+#define	atomic_fcmpset_16	atomic_fcmpset_16
 #include <sys/_atomic_subword.h>
+#undef	atomic_cmpset_8
+#undef	atomic_fcmpset_8
+#undef	atomic_cmpset_16
+#undef	atomic_fcmpset_16
+
+#if defined(__loongarch_lamcas) || defined(_KERNEL)
+_ATOMIC_CMPSET_LAMCAS_IMPL(8, b)
+_ATOMIC_FCMPSET_LAMCAS_IMPL(8, b)
+_ATOMIC_CMPSET_LAMCAS_IMPL(16, h)
+_ATOMIC_FCMPSET_LAMCAS_IMPL(16, h)
+#endif
+
+#define	_ATOMIC_SUBWORD_CMPSET_IMPL(WIDTH, MASK)			\
+static __inline int							\
+atomic_cmpset_##WIDTH##_subword(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	int shift;							\
+									\
+	shift = ((__uintptr_t)p & 3) * 8;				\
+	return (_atomic_cmpset_masked_word(				\
+	    (uint32_t *)((__uintptr_t)p & ~(__uintptr_t)3),		\
+	    (uint32_t)cmpval << shift, (uint32_t)newval << shift,	\
+	    (MASK) << shift));						\
+}									\
+									\
+static __inline int							\
+atomic_fcmpset_##WIDTH##_subword(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	int ret, shift;							\
+	uint32_t wold;							\
+									\
+	shift = ((__uintptr_t)p & 3) * 8;				\
+	wold = (uint32_t)*cmpval << shift;				\
+	ret = _atomic_fcmpset_masked_word(				\
+	    (uint32_t *)((__uintptr_t)p & ~(__uintptr_t)3),		\
+	    &wold, (uint32_t)newval << shift, (MASK) << shift);		\
+	if (ret == 0)							\
+		*cmpval = (wold >> shift) & (MASK);			\
+	return (ret);							\
+}									\
+									\
+static __inline int							\
+atomic_cmpset_##WIDTH(__volatile uint##WIDTH##_t *p,			\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_CMPSET_DISPATCH(WIDTH, )				\
+	return (atomic_cmpset_##WIDTH##_subword(p, cmpval, newval));	\
+}									\
+									\
+static __inline int							\
+atomic_cmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	int retval;							\
+									\
+	_ATOMIC_CMPSET_DISPATCH(WIDTH, acq_)				\
+	retval = atomic_cmpset_##WIDTH##_subword(p, cmpval, newval);	\
+	if (retval)							\
+		ldacq_mb();						\
+	return (retval);						\
+}									\
+									\
+static __inline int							\
+atomic_cmpset_rel_##WIDTH(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_CMPSET_DISPATCH(WIDTH, rel_)				\
+	strel_mb();							\
+	return (atomic_cmpset_##WIDTH##_subword(p, cmpval, newval));	\
+}									\
+									\
+static __inline int							\
+atomic_fcmpset_##WIDTH(__volatile uint##WIDTH##_t *p,			\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_FCMPSET_DISPATCH(WIDTH, )				\
+	return (atomic_fcmpset_##WIDTH##_subword(p, cmpval, newval));	\
+}									\
+									\
+static __inline int							\
+atomic_fcmpset_acq_##WIDTH(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	int retval;							\
+									\
+	_ATOMIC_FCMPSET_DISPATCH(WIDTH, acq_)				\
+	retval = atomic_fcmpset_##WIDTH##_subword(p, cmpval, newval);	\
+	if (retval)							\
+		ldacq_mb();						\
+	return (retval);						\
+}									\
+									\
+static __inline int							\
+atomic_fcmpset_rel_##WIDTH(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t *cmpval, uint##WIDTH##_t newval)			\
+{									\
+	_ATOMIC_FCMPSET_DISPATCH(WIDTH, rel_)				\
+	strel_mb();							\
+	return (atomic_fcmpset_##WIDTH##_subword(p, cmpval, newval));	\
+}
+
+_ATOMIC_SUBWORD_CMPSET_IMPL(8, 0xffU)
+_ATOMIC_SUBWORD_CMPSET_IMPL(16, 0xffffU)
+
+#undef _ATOMIC_SUBWORD_CMPSET_IMPL
+#undef _ATOMIC_FCMPSET_DISPATCH
+#undef _ATOMIC_CMPSET_DISPATCH
+#if defined(__loongarch_lamcas) || defined(_KERNEL)
+#undef _ATOMIC_FCMPSET_LAMCAS_IMPL
+#undef _ATOMIC_CMPSET_LAMCAS_IMPL
+#endif
+#undef _ATOMIC_LAMCAS_SUPPORTED
 
 #endif /* _MACHINE_ATOMIC_H_ */

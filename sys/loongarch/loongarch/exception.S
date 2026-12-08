@@ -34,34 +34,35 @@
 
 .if \mode == 0	/* We came from userspace. */
 
-	move	$t0, $sp		/* user sp */
-	csrrd	$t1, PERCPU_BASE_KS	/* percpu */
+	csrrd	$t0, PERCPU_BASE_KS	/* percpu */
 	/* Switch to kernel sp. */
-	ld.d	$sp, $t1, PC_KERNEL_SP
-	addi.d	$sp, $sp, -(TF_SIZE)
+	ld.d	$t0, $t0, PC_KERNEL_SP
+	addi.d	$t0, $t0, -(TF_SIZE)
 
-	/* Save user sp. */
-	st.d	$t0, $sp, TF_SP
-	/* Save user r21. */
+	/* Save user sp before switching to kernel sp. */
+	st.d	$sp, $t0, TF_SP
+	move	$sp, $t0
+	/* Save untouched user t1 and r21 directly. */
+	st.d	$t1, $sp, TF_R13
 	st.d	$r21, $sp, TF_R21
 
-	/* Load r21 from KS4. */
-	move	$r21, $t1
+	/* Load percpu into r21 from KS4. */
+	csrrd	$r21, PERCPU_BASE_KS
 
 .else
 	move	$t0, $sp		/* already kernel sp */
 	addi.d	$sp, $sp, -(TF_SIZE)
-	/* Save kernel sp. */
+	/* Save kernel sp and untouched t1 directly. */
 	st.d	$t0, $sp, TF_SP
+	st.d	$t1, $sp, TF_R13
 
 	/* Load from KS4. */
 	csrrd	$r21, PERCPU_BASE_KS
 	st.d	$r21, $sp, TF_R21
 .endif
 
-	/* Restore t0, t1. */
+	/* Restore t0. */
 	csrrd	$t0, EXCEPTION_KS0
-	csrrd	$t1, EXCEPTION_KS1
 
 	/* Push GP registers. */
 	st.d	$zero, $sp, TF_R0
@@ -77,7 +78,6 @@
 	st.d	$a7, $sp, TF_R11
 
 	st.d	$t0, $sp, TF_R12
-	st.d	$t1, $sp, TF_R13
 	st.d	$t2, $sp, TF_R14
 	st.d	$t3, $sp, TF_R15
 	st.d	$t4, $sp, TF_R16
@@ -99,6 +99,14 @@
 	st.d	$s8, $sp, TF_R31
 
 	/* Push CSR registers. */
+.if \mode == 0
+	csrrd	$t0, LOONGARCH_CSR_PRMD
+	st.d	$t0, $sp, TF_PRMD
+	csrrd	$t0, LOONGARCH_CSR_ESTAT
+	st.d	$t0, $sp, TF_ESTAT
+	csrrd	$t2, LOONGARCH_CSR_ERA
+	bstrpick.d $t1, $t0, 21, 16
+.else
 	csrrd	$t0, LOONGARCH_CSR_CRMD
 	st.d	$t0, $sp, TF_CRMD
 	csrrd	$t0, LOONGARCH_CSR_PRMD
@@ -115,6 +123,7 @@
 	st.d	$t0, $sp, TF_ERA
 	csrrd	$t0, LOONGARCH_CSR_BADV
 	st.d	$t0, $sp, TF_BADVADDR
+.endif
 
 .endm
 
@@ -133,6 +142,11 @@
 	csrwr   $t0, LOONGARCH_CSR_PRMD
 	ld.d    $t0, $sp, TF_ERA
 	csrwr   $t0, LOONGARCH_CSR_ERA
+.if \mode == 0
+	/* Save kernel sp while $t0 is still scratch. */
+	addi.d	$t0, $sp, TF_SIZE
+	st.d	$t0, $r21, PC_KERNEL_SP
+.endif
 
 	/* Pop GP registers. */
 	ld.d    $ra, $sp, TF_RA
@@ -166,12 +180,6 @@
 	ld.d    $s8, $sp, TF_R31
 
 .if \mode == 0	/* restore userspace r21. */
-	/* save kernel sp */
-	addi.d	$t0, $sp, TF_SIZE
-	st.d	$t0, $r21, PC_KERNEL_SP
-	/* Fixup t0. */
-	ld.d	$t0, $sp, TF_R12
-
 	ld.d	$r21, $sp, TF_R21
 	/* restore user sp */
 	ld.d	$sp, $sp, TF_SP
@@ -184,9 +192,8 @@
 
 	.align 12
 ENTRY(cpu_exception_handler)
-	/* Backup t0, t1. */
+	/* Backup t0. */
 	csrwr	$t0, EXCEPTION_KS0
-	csrwr	$t1, EXCEPTION_KS1
 #ifdef INVARIANTS
 	/*
 	 * Stash the raw ERA in KS2 and KS3 before any code that might
@@ -218,6 +225,22 @@ END(cpu_exception_handler_supervisor)
 
 ENTRY(cpu_exception_handler_user)
 	save_registers 0
+	li.d	$t0, EXCCODE_SYS
+	bne	$t1, $t0, 3f
+
+	/* Syscall fast path: advance ERA past syscall insn, skip BADV. */
+	addi.d	$t2, $t2, 4
+	st.d	$t2, $sp, TF_ERA
+	move	$a0, $sp
+	bl	_C_LABEL(do_syscall_user)
+	b	1f
+
+3:
+	st.d	$t2, $sp, TF_ERA
+	beqz	$t1, 4f			/* EXCCODE_RSV (interrupt): skip BADV */
+	csrrd	$t0, LOONGARCH_CSR_BADV
+	st.d	$t0, $sp, TF_BADVADDR
+4:
 	move	$a0, $sp
 	bl	_C_LABEL(do_trap_user)
 
@@ -240,7 +263,7 @@ ENTRY(cpu_exception_handler_user)
 	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
 
 	ld.d	$t0, $r21, PC_CURTHREAD
-	ld.d	$t0, $t0, TD_AST
+	ld.w	$t0, $t0, TD_AST
 	beqz	$t0, 2f			/* no ASTs pending */
 
 	/*
