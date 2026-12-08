@@ -114,7 +114,7 @@ END(copyio_fault)
 	st.b	$t1, $a1, 0
 7:
 	EXIT_USER_ACCESS($a7)
-	SET_FAULT_HANDLER($zero, $a7)	/* Clear the handler */
+	st.d	$zero, $a7, PCB_ONFAULT	/* Clear the handler */
 	.endm
 
 /*
@@ -162,33 +162,77 @@ END(copyin)
  */
 ENTRY(copyinstr)
 	move	$a5, $zero	/* count = 0 */
-	beqz	$a2, 3f		/* If len == 0 then skip loop */
-
-	la.pcrel	$a6, _C_LABEL(copyio_fault) /* Get the handler address */
-	SET_FAULT_HANDLER($a6, $a7) /* Set the handler */
-	ENTER_USER_ACCESS($a7)
+	beqz	$a2, .Lcopyinstr_zero	/* If len == 0 then fail cleanly */
 
 	li.d	$t0, VM_MAXUSER_ADDRESS
-1:	bgeu	$a0, $t0, copyio_fault
-	ld.b	$a4, $a0, 0	/* Load from uaddr */
+	bgeu	$a0, $t0, copyio_fault_nopcb
+
+	la.pcrel	$a6, _C_LABEL(copyio_fault) /* Get the handler address */
+	SET_FAULT_HANDLER($a6, $a7) /* Set the handler; keep pcb in a7 */
+	ENTER_USER_ACCESS($a7)
+
+	/* Align uaddr to an 8-byte boundary before scanning words. */
+	andi	$t1, $a0, 7
+	beqz	$t1, .Lcopyinstr_word_check
+.Lcopyinstr_head:
+	bgeu	$a0, $t0, copyio_fault
+	ld.bu	$a4, $a0, 0
+	addi.d	$a0, $a0, 1
+	st.b	$a4, $a1, 0
+	addi.d	$a1, $a1, 1
+	addi.d	$a5, $a5, 1
+	beqz	$a4, .Lcopyinstr_ok
+	addi.d	$a2, $a2, -1
+	beqz	$a2, .Lcopyinstr_toolong
+	andi	$t1, $a0, 7
+	bnez	$t1, .Lcopyinstr_head
+
+.Lcopyinstr_word_check:
+	li.d	$t8, 8
+	bltu	$a2, $t8, .Lcopyinstr_byte
+	li.d	$t1, 0x0101010101010101
+	slli.d	$t2, $t1, 7		/* 0x8080808080808080 */
+.Lcopyinstr_word:
+	bgeu	$a0, $t0, copyio_fault
+	ld.d	$t3, $a0, 0
+	sub.d	$t4, $t3, $t1
+	andn	$t5, $t2, $t3
+	and	$t4, $t4, $t5
+	bnez	$t4, .Lcopyinstr_byte
+	st.d	$t3, $a1, 0
+	addi.d	$a0, $a0, 8
+	addi.d	$a1, $a1, 8
+	addi.d	$a5, $a5, 8
+	addi.d	$a2, $a2, -8
+	bgeu	$a2, $t8, .Lcopyinstr_word
+
+.Lcopyinstr_byte:
+	beqz	$a2, .Lcopyinstr_toolong
+.Lcopyinstr_byte_loop:
+	bgeu	$a0, $t0, copyio_fault
+	ld.bu	$a4, $a0, 0	/* Load from uaddr */
 	addi.d	$a0, $a0, 1
 	st.b	$a4, $a1, 0	/* Store in kaddr */
 	addi.d	$a1, $a1, 1
-	beqz	$a4, 2f
+	addi.d	$a5, $a5, 1	/* count++ */
+	beqz	$a4, .Lcopyinstr_ok
 	addi.d	$a2, $a2, -1	/* len-- */
-	addi.d	$a5, $a5, 1	/* count++ */
-	bnez	$a2, 1b
+	bnez	$a2, .Lcopyinstr_byte_loop
 
-2:	EXIT_USER_ACCESS($a7)
-	SET_FAULT_HANDLER($zero, $a7) /* Clear the handler */
-
-3:	beqz	$a3, 4f		/* Check if done != NULL */
-	addi.d	$a5, $a5, 1	/* count++ */
+.Lcopyinstr_toolong:
+	EXIT_USER_ACCESS($a7)
+	st.d	$zero, $a7, PCB_ONFAULT /* Clear the handler */
+.Lcopyinstr_zero:
+	beqz	$a3, 1f		/* Check if done != NULL */
 	st.d	$a5, $a3, 0	/* done = count */
+1:	li.d	$a0, ENAMETOOLONG
+	jirl	$zero, $ra, 0
 
-4:	move	$a0, $zero	/* return 0 */
-	beqz	$a4, 5f
-	li.d	$a0, ENAMETOOLONG
-5:
+.Lcopyinstr_ok:
+	EXIT_USER_ACCESS($a7)
+	st.d	$zero, $a7, PCB_ONFAULT /* Clear the handler */
+	beqz	$a3, 1f		/* Check if done != NULL */
+	st.d	$a5, $a3, 0	/* done = count */
+1:	move	$a0, $zero	/* return 0 */
 	jirl	$zero, $ra, 0
 END(copyinstr)

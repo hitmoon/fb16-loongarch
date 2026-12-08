@@ -458,11 +458,13 @@ smp_targeted_tlb_shootdown(pmap_t pmap, vm_offset_t addr1, vm_offset_t addr2,
 	 * pmap->pm_active, pairing with CPU_SET_ATOMIC(&pmap->pm_active) +
 	 * mb() before reading pm_tlb_gen in pmap_activate_sw() (Dekker).
 	 */
-	if (pmap == kernel_pmap)
+	if (pmap == kernel_pmap) {
 		gen = 0;
-	else
+		mb();
+	} else {
+		/* amadd_db.d provides full before-and-after barrier ordering. */
 		gen = atomic_fetchadd_64(&pmap->pm_tlb_gen, 1) + 1;
-	mb();
+	}
 	mask = pmap->pm_active;
 	local_active = (pmap == kernel_pmap) || CPU_ISSET(self, &mask);
 	CPU_CLR(self, &mask);
@@ -483,14 +485,9 @@ smp_targeted_tlb_shootdown(pmap_t pmap, vm_offset_t addr1, vm_offset_t addr2,
 		req->op = op;
 		atomic_store_64(&req->gen, mygen);
 		/*
-		 * Order req fields and req->gen stores before setting
-		 * pending_from bits for any target handler already in flight.
-		 */
-		mb();
-		/*
 		 * atomic_set_64 uses amor_db.d and ipi_selected() writes
 		 * pc_pending_ipis with amor_db.w + fence(), ordering
-		 * pending_from before any target doorbell.
+		 * req fields/gen and pending_from before any target doorbell.
 		 */
 		CPU_FOREACH_ISSET(cpu, &mask)
 			atomic_set_64(&la_tlb_target[cpu].pending_from,
@@ -552,7 +549,7 @@ la_invlop_handler(void)
 	 */
 	from = atomic_readandclear_64(&la_tlb_target[self].pending_from);
 	if (from != 0) {
-		mb();
+		/* amswap_db.d already provides full barrier ordering. */
 		while (from != 0) {
 			i = ffsl(from) - 1;
 			from &= ~(1UL << i);
@@ -572,7 +569,6 @@ la_invlop_handler(void)
 	if (__predict_false(
 	    atomic_load_32(&la_tlb_target[self].flush_gtrue) != 0)) {
 		(void)atomic_readandclear_32(&la_tlb_target[self].flush_gtrue);
-		mb();
 		invtlb_all(INVTLB_CURRENT_GTRUE);
 	}
 }

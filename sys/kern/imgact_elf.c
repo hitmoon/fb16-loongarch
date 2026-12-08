@@ -1188,7 +1188,11 @@ __CONCAT(exec_, __elfN(imgact))(struct image_params *imgp)
 	 * large alignment requests are not useful and are indicators
 	 * of corrupted or outright malicious binary.
 	 */
+#ifdef PMAP_VIPT_COLOR_SIZE
+	maxalign = MAX(PAGE_SIZE, PMAP_VIPT_COLOR_SIZE);
+#else
 	maxalign = PAGE_SIZE;
+#endif
 	maxsalign = PAGE_SIZE * 1024;
 	for (i = MAXPAGESIZES - 1; i > 0; i--) {
 		if (pagesizes[i] > maxsalign) {
@@ -1393,6 +1397,9 @@ __CONCAT(exec_, __elfN(imgact))(struct image_params *imgp)
 	 */
 	addr = round_page((vm_offset_t)vmspace->vm_daddr + lim_max(imgp->td,
 	    RLIMIT_DATA));
+#ifdef PMAP_VIPT_COLOR_SIZE
+	addr = roundup2(addr, PMAP_VIPT_COLOR_SIZE);
+#endif
 	if ((map->flags & MAP_ASLR) != 0) {
 		maxv1 = maxv / 2 + addr / 2;
 		error = __CONCAT(rnd_, __elfN(base))(map, addr, maxv1,
@@ -1421,7 +1428,13 @@ __CONCAT(exec_, __elfN(imgact))(struct image_params *imgp)
 			/* Assume that interpreter fits into 1/4 of AS */
 			maxv1 = maxv / 2 + addr / 2;
 			error = __CONCAT(rnd_, __elfN(base))(map, addr,
-			    maxv1, PAGE_SIZE, &addr);
+			    maxv1,
+#ifdef PMAP_VIPT_COLOR_SIZE
+			    MAX(PAGE_SIZE, PMAP_VIPT_COLOR_SIZE),
+#else
+			    PAGE_SIZE,
+#endif
+			    &addr);
 		}
 		if (error == 0) {
 			error = __elfN(load_interp)(imgp, brand_info, interp,

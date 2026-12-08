@@ -81,6 +81,7 @@ int (*dtrace_invop_jump_addr)(struct trapframe *);
 /* Called from exception.S */
 void do_trap_supervisor(struct trapframe *);
 void do_trap_user(struct trapframe *);
+void do_syscall_user(struct trapframe *);
 
 static __inline void
 call_trapsignal(struct thread *td, int sig, int code, void *addr, int trapno)
@@ -99,19 +100,21 @@ int
 cpu_fetch_syscall_args(struct thread *td)
 {
 	struct proc *p;
+	struct trapframe *frame;
 	syscallarg_t *ap, *dst_ap;
 	struct syscall_args *sa;
 
 	p = td->td_proc;
+	frame = td->td_frame;
 	sa = &td->td_sa;
 
 	/* Save original a0 before it is overwritten by return value. */
-	td->td_frame->tf_a0 = td->td_frame->tf_a[0];
+	frame->tf_a0 = frame->tf_a[0];
 
-	ap = &td->td_frame->tf_a[0];
+	ap = &frame->tf_a[0];
 	dst_ap = &sa->args[0];
 
-	sa->code = td->td_frame->tf_a[7];
+	sa->code = frame->tf_a[7];
 	sa->original_code = sa->code;
 
 	if (__predict_false(sa->code == SYS_syscall ||
@@ -299,6 +302,11 @@ done:
 	return;
 
 fatal:
+	if (usermode) {
+		frame->tf_crmd = csr_read64(LOONGARCH_CSR_CRMD);
+		frame->tf_euen = csr_read64(LOONGARCH_CSR_EUEN);
+		frame->tf_ecfg = csr_read64(LOONGARCH_CSR_ECFG);
+	}
 	dump_regs(frame);
 #ifdef KDB
 	if (debugger_on_trap) {
@@ -404,6 +412,19 @@ do_trap_supervisor(struct trapframe *frame)
 		panic("Unknown kernel exception %lx trap value %lx\n",
 		    exception, frame->tf_badvaddr);
 	}
+}
+
+void
+do_syscall_user(struct trapframe *frame)
+{
+	struct thread *td;
+
+	intr_enable();
+	td = curthread;
+	KASSERT(td->td_frame == frame,
+	    ("%s: td_frame %p != frame %p", __func__, td->td_frame, frame));
+	syscallenter(td);
+	syscallret(td);
 }
 
 void
@@ -635,6 +656,9 @@ do_trap_user(struct trapframe *frame)
 		userret(td, frame);
 		break;
 	default:
+		frame->tf_crmd = csr_read64(LOONGARCH_CSR_CRMD);
+		frame->tf_euen = csr_read64(LOONGARCH_CSR_EUEN);
+		frame->tf_ecfg = csr_read64(LOONGARCH_CSR_ECFG);
 		dump_regs(frame);
 		panic("Unknown userland exception %lx, trap value %lx\n",
 		    exception, frame->tf_badvaddr);

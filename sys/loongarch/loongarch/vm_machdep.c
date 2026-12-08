@@ -226,6 +226,41 @@ SYSINIT(la_poweroff, SI_SUB_DRIVERS, SI_ORDER_ANY, la_poweroff_register, NULL);
 #endif /* DEV_ACPI */
 
 /*
+ * Copy only active PCB state needed across fork/thread duplication instead of
+ * blindly copying the full 1KB+ pcb_vregs buffer when FP/LSX/LASX is inactive.
+ */
+static void
+cpu_copy_pcb_state(struct pcb *dst, struct pcb *src, struct thread *src_td)
+{
+	uint64_t fpflags;
+	int i;
+
+	fpflags = src->pcb_fpflags;
+	if ((fpflags & PCB_FP_STARTED) != 0) {
+		if (src_td == curthread) {
+			critical_enter();
+			fpe_state_save(src_td);
+			critical_exit();
+		}
+		if ((fpflags & (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0)
+			memcpy(dst->pcb_vregs, src->pcb_vregs,
+			    sizeof(dst->pcb_vregs));
+		else {
+			for (i = 0; i < 32; i++)
+				dst->pcb_vregs[i][0] = src->pcb_vregs[i][0];
+		}
+		dst->pcb_fcsr0 = src->pcb_fcsr0;
+		dst->pcb_fcc = src->pcb_fcc;
+	}
+	dst->pcb_fpflags = fpflags;
+	dst->pcb_onfault = 0;
+	dst->fp = 0;
+	dst->tp = 0;
+	for (i = 2; i < 9; i++)
+		dst->pcb_s[i] = 0;
+}
+
+/*
  * Finish a fork operation, with process p2 nearly set up.
  * Copy and update the pcb, set up the stack so that the child
  * ready to run and return to user mode.
@@ -242,17 +277,11 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	pcb2 = (struct pcb *)(td2->td_kstack +
 	    td2->td_kstack_pages * PAGE_SIZE) - 1;
 
-	if (td1 == curthread && (td1->td_pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-		critical_enter();
-		fpe_state_save(td1);
-		critical_exit();
-	}
-
 	td2->td_pcb = pcb2;
-	bcopy(td1->td_pcb, pcb2, sizeof(*pcb2));
+	cpu_copy_pcb_state(pcb2, td1->td_pcb, td1);
 
 	tf = (struct trapframe *)STACKALIGN((struct trapframe *)pcb2 - 1);
-	bcopy(td1->td_frame, tf, sizeof(*tf));
+	*tf = *td1->td_frame;
 
 	/* Clear syscall error flag */
 	tf->tf_t[0] = 0;
@@ -277,7 +306,7 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	td2->td_md.md_saved_crmd_ie = CSR_CRMD_IE;
 
 	/* Child starts with no watchpoints. */
-	memset(&td2->td_md.md_watch, 0, sizeof(td2->td_md.md_watch));
+	td2->td_md.md_watch.active_mask = 0;
 	td2->td_md.md_ss_active = 0;
 }
 
@@ -319,14 +348,8 @@ void
 cpu_copy_thread(struct thread *td, struct thread *td0)
 {
 
-	if (td0 == curthread && (td0->td_pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-		critical_enter();
-		fpe_state_save(td0);
-		critical_exit();
-	}
-
-	bcopy(td0->td_frame, td->td_frame, sizeof(struct trapframe));
-	bcopy(td0->td_pcb, td->td_pcb, sizeof(struct pcb));
+	*td->td_frame = *td0->td_frame;
+	cpu_copy_pcb_state(td->td_pcb, td0->td_pcb, td0);
 
 	td->td_pcb->pcb_s[0] = (uintptr_t)fork_return;
 	td->td_pcb->pcb_s[1] = (uintptr_t)td;
@@ -338,7 +361,7 @@ cpu_copy_thread(struct thread *td, struct thread *td0)
 	td->td_md.md_saved_crmd_ie = CSR_CRMD_IE;
 
 	/* New threads start with no watchpoints. */
-	memset(&td->td_md.md_watch, 0, sizeof(td->td_md.md_watch));
+	td->td_md.md_watch.active_mask = 0;
 	td->td_md.md_ss_active = 0;
 }
 

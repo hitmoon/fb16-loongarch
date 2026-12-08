@@ -268,4 +268,19 @@ extern vm_offset_t dmap_pt_va;
 #define MINIDUMP_PAGE_TRACKING	1
 #define MINIDUMP_STARTUP_PAGE_TRACKING 1
 
+/*
+ * LoongArch LA664 (e.g. 3A6000) L1I/L1D caches are 64KB 4-way VIPT
+ * (16KB/way, indexed by VA[13:6]).  When using 4KB pages, mapping the
+ * same physical page at different VA[13:12] colors across cores triggers
+ * hardware L2/L3 directory VIPT synonym invalidations.  Align user
+ * shared/ASLR mappings to 16KB so VA[13:12] stays consistent across
+ * processes.
+ */
+#if PAGE_SIZE < PAGE_SIZE_16K
+#define	PMAP_VIPT_COLOR_SIZE	PAGE_SIZE_16K
+#else
+#define	PMAP_VIPT_COLOR_SIZE	PAGE_SIZE
+#endif
+#define	PMAP_VIPT_COLOR_MASK	(PMAP_VIPT_COLOR_SIZE - 1)
+
 #endif /* !_MACHINE_VMPARAM_H_ */

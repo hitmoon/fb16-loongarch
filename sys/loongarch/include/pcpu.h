@@ -59,12 +59,12 @@ get_pcpu(void)
 	return (pcpu);
 }
 
-static inline struct thread *
+static __inline __pure2 struct thread *
 get_curthread(void)
 {
 	struct thread *td;
-	__asm __volatile("ld.d %0, $r21, 0" : "=&r"(td));
 
+	__asm("ld.d %0, $r21, 0" : "=r"(td));
 	return (td);
 }
 

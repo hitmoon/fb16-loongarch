@@ -168,8 +168,10 @@ fill_dbregs(struct thread *td, struct dbreg *regs)
 	regs->db_revision = 1;
 	regs->db_nslots = LA_WATCH_SLOTS;
 	for (i = 0; i < LA_WATCH_SLOTS; i++) {
-		regs->db_slots[i].db_addr = img->slot[i].addr;
-		regs->db_slots[i].db_ctrl = img->slot[i].ctrl;
+		if ((img->active_mask & (1u << i)) != 0) {
+			regs->db_slots[i].db_addr = img->slot[i].addr;
+			regs->db_slots[i].db_ctrl = img->slot[i].ctrl;
+		}
 	}
 	return (0);
 }
@@ -248,14 +250,17 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	tf->tf_prmd |= CSR_PRMD_PWE; /* Enable watchpoints in user mode. */
 
 	/* Exec drops any inherited watchpoints. */
-	memset(&td->td_md.md_watch, 0, sizeof(td->td_md.md_watch));
+	td->td_md.md_watch.active_mask = 0;
 	td->td_md.md_ss_active = 0;
 
-	pcb->pcb_fpflags &= ~(PCB_FP_STARTED | PCB_FP_LSX_STARTED |
-	    PCB_FP_LASX_STARTED);
-	critical_enter();
-	fpe_state_load(td);
-	critical_exit();
+	if ((pcb->pcb_fpflags & (PCB_FP_STARTED | PCB_FP_LSX_STARTED |
+	    PCB_FP_LASX_STARTED)) != 0) {
+		pcb->pcb_fpflags &= ~(PCB_FP_STARTED | PCB_FP_LSX_STARTED |
+		    PCB_FP_LASX_STARTED);
+		critical_enter();
+		fpe_state_load(td);
+		critical_exit();
+	}
 }
 
 /* Sanity check these are the same size, they will be memcpy'd to and from */

@@ -2119,9 +2119,15 @@ vm_map_find_locked(vm_map_t map, vm_object_t object, vm_ooffset_t offset,
 	    ("non-NULL backing object for stack"));
 	MPASS((cow & MAP_REMAP) == 0 || (find_space == VMFS_NO_SPACE &&
 	    (cow & MAP_STACK_AREA) == 0));
+#if defined(PMAP_VIPT_COLOR_SIZE) && PMAP_VIPT_COLOR_SIZE > PAGE_SIZE
+	if (find_space == VMFS_OPTIMAL_SPACE && object == NULL &&
+	    (cow & (MAP_CREATE_GUARD | MAP_INHERIT_SHARE)) == 0)
+		find_space = VMFS_ANY_SPACE;
+#else
 	if (find_space == VMFS_OPTIMAL_SPACE && (object == NULL ||
 	    (object->flags & OBJ_COLORED) == 0))
 		find_space = VMFS_ANY_SPACE;
+#endif
 	if (find_space >> 8 != 0) {
 		KASSERT((find_space & 0xff) == 0, ("bad VMFS flags"));
 		alignment = (vm_offset_t)1 << (find_space >> 8);

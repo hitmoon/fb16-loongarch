@@ -1443,7 +1443,7 @@ exec_map_stack(struct image_params *imgp)
 
 		error = vm_map_find(map, obj, 0,
 		    &sharedpage_addr, sv->sv_shared_page_len,
-		    sv->sv_maxuser, VMFS_ANY_SPACE,
+		    sv->sv_maxuser, VMFS_OPTIMAL_SPACE,
 		    VM_PROT_READ | VM_PROT_EXECUTE,
 		    VM_PROT_READ | VM_PROT_EXECUTE,
 		    MAP_INHERIT_SHARE | MAP_ACC_NO_CHARGE);

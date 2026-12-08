@@ -361,8 +361,8 @@ ENTRY(cpu_switch)
 	la.pcrel	$s2, _C_LABEL(blocked_lock)
 1:
 	ld.d	$t0, $a1, TD_LOCK
-	ldacq_mb
 	beq	$t0, $s2, 1b
+	ldacq_mb
 #endif
 
 	/* Store the new curthread */
