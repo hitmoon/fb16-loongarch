@@ -299,6 +299,8 @@ page_fault_handler(struct trapframe *frame, int usermode)
 	} else {
 		if (evaddr >= VM_MIN_KERNEL_ADDRESS) {
 			map = kernel_map;
+			if (map == NULL)
+				goto fatal;
 		} else {
 			if (pcb->pcb_onfault == 0)
 				goto fatal;
