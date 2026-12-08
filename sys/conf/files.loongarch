@@ -1,3 +1,8 @@
+cddl/dev/dtrace/loongarch/dtrace_asm.S		optional dtrace compile-with "${DTRACE_S}"
+cddl/dev/dtrace/loongarch/dtrace_isa.c		optional dtrace compile-with "${DTRACE_C}"
+cddl/dev/dtrace/loongarch/dtrace_subr.c		optional dtrace compile-with "${DTRACE_C}"
+cddl/dev/dtrace/loongarch/instr_size.c		optional dtrace compile-with "${DTRACE_C}"
+cddl/dev/fbt/loongarch/fbt_isa.c		optional dtrace_fbt | dtraceall compile-with "${FBT_C}"
 crypto/des/des_enc.c		optional	netsmb
 dev/ofw/ofw_cpu.c		optional	fdt
 dev/ofw/ofw_pcib.c		optional 	pci fdt
@@ -49,6 +54,7 @@ loongarch/loongarch/ofw_machdep.c	optional	fdt
 loongarch/loongarch/pmap.c		standard
 loongarch/loongarch/ptrace_machdep.c	standard
 loongarch/loongarch/loongarch_syscon.c	optional	syscon loongarch_syscon fdt
+loongarch/loongarch/sdt_machdep.c	optional	kdtrace_hooks
 loongarch/loongarch/stack_machdep.c	optional	ddb | stack
 loongarch/loongarch/support.S		standard
 loongarch/loongarch/swtch.S		standard

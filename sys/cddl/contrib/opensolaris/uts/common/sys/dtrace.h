@@ -2553,6 +2553,39 @@ extern int dtrace_instr_c_ret(uint32_t **instr);
 #define	DTRACE_INVOP_C_RET	4
 #define	DTRACE_INVOP_NOP	5
 
+#elif defined(__loongarch__)
+
+#ifndef	INSN_SIZE
+#define	INSN_SIZE		4
+#endif
+
+/* break 0x40d (distinct from DDB's break 0) */
+#define	DTRACE_PATCHVAL		0x002a040du
+
+/* nop: andi $zero, $zero, 0 */
+#define	LA_NOP_INSN		0x03400000u
+
+/* ret: jirl $zero, $ra, 0 */
+#define	LA_RET_INSN		0x4c000020u
+
+/* addi.d $sp, $sp, si12 (with si12 < 0, i.e. bit 21 set) */
+#define	LA_ADDI_SP_MASK		0xffe003ffu
+#define	LA_ADDI_SP_MATCH	0x02e00063u
+
+/* st.d $ra, $sp, si12 */
+#define	LA_STD_RASP_MASK	0xffc003ffu
+#define	LA_STD_RASP_MATCH	0x29c00061u
+
+/* b offs26 */
+#define	LA_B_MASK		0xfc000000u
+#define	LA_B_MATCH		0x50000000u
+
+#define	DTRACE_INVOP_ADDI_SP	1
+#define	DTRACE_INVOP_SD		2
+#define	DTRACE_INVOP_RET	3
+#define	DTRACE_INVOP_B		4
+#define	DTRACE_INVOP_NOP	5
+
 #endif
 
 #ifdef	__cplusplus

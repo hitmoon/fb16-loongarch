@@ -50,6 +50,7 @@
 #include <vm/vm_param.h>
 #include <vm/vm_extern.h>
 
+#include <machine/atomic.h>
 #include <machine/fpe.h>
 #include <machine/frame.h>
 #include <machine/loongarchreg.h>
@@ -608,6 +609,23 @@ do_trap_user(struct trapframe *frame)
 		break;
 	}
 	case EXCCODE_BP:
+#ifdef KDTRACE_HOOKS
+		{
+			dtrace_return_probe_ptr_t ret_probe;
+			dtrace_pid_probe_ptr_t pid_probe;
+
+			ret_probe = atomic_load_ptr(&dtrace_return_probe_ptr);
+			if (ret_probe != NULL && (*ret_probe)(frame) == 0) {
+				userret(td, frame);
+				break;
+			}
+			pid_probe = atomic_load_ptr(&dtrace_pid_probe_ptr);
+			if (pid_probe != NULL && (*pid_probe)(frame) == 0) {
+				userret(td, frame);
+				break;
+			}
+		}
+#endif
 		call_trapsignal(td, SIGTRAP, TRAP_BRKPT, (void *)frame->tf_era,
 		    exception);
 		userret(td, frame);

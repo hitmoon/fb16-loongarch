@@ -27,17 +27,58 @@
 #ifndef	_FASTTRAP_ISA_H
 #define	_FASTTRAP_ISA_H
 
-#pragma ident	"%Z%%M%	%I%	%E% SMI"
-
 #include <sys/types.h>
 
 #ifdef	__cplusplus
 extern "C" {
 #endif
 
-typedef uint32_t	fasttrap_instr_t;
+#define	FASTTRAP_SUNWDTRACE_SIZE	64
+#define	FASTTRAP_INSTR			0x002a040eu	/* break 0x40e */
+#define	FASTTRAP_RET_INSTR		0x002a040fu	/* break 0x40f */
 
-/* XXX: Place for LoongArch fasttrap headers */
+typedef	uint32_t	fasttrap_instr_t;
+
+typedef struct fasttrap_machtp_t {
+	fasttrap_instr_t	ftmt_instr;	/* original instruction */
+	uintptr_t		ftmt_dest;	/* branch/pc-rel target */
+	uint8_t			ftmt_type;	/* emulation type */
+	uint8_t			ftmt_flags;	/* emulation flags */
+	uint8_t			ftmt_rd;	/* rd register index */
+	uint8_t			ftmt_rj;	/* rj register index */
+} fasttrap_machtp_t;
+
+#define	ftt_instr	ftt_mtp.ftmt_instr
+#define	ftt_dest	ftt_mtp.ftmt_dest
+#define	ftt_type	ftt_mtp.ftmt_type
+#define	ftt_flags	ftt_mtp.ftmt_flags
+#define	ftt_rd		ftt_mtp.ftmt_rd
+#define	ftt_rj		ftt_mtp.ftmt_rj
+
+#define	FASTTRAP_T_COMMON	0x00
+#define	FASTTRAP_T_NOP		0x01
+#define	FASTTRAP_T_CLR_A0	0x02
+#define	FASTTRAP_T_ADDI_SP	0x03
+#define	FASTTRAP_T_PCADDI	0x04
+#define	FASTTRAP_T_PCALAU12I	0x05
+#define	FASTTRAP_T_PCADDU12I	0x06
+#define	FASTTRAP_T_PCADDU18I	0x07
+#define	FASTTRAP_T_B		0x08
+#define	FASTTRAP_T_BL		0x09
+#define	FASTTRAP_T_JIRL		0x0a
+#define	FASTTRAP_T_BEQZ		0x0b
+#define	FASTTRAP_T_BNEZ		0x0c
+#define	FASTTRAP_T_BEQ		0x0d
+#define	FASTTRAP_T_BNE		0x0e
+#define	FASTTRAP_T_BLT		0x0f
+#define	FASTTRAP_T_BGE		0x10
+#define	FASTTRAP_T_BLTU		0x11
+#define	FASTTRAP_T_BGEU		0x12
+
+#define	FASTTRAP_AFRAMES		3
+#define	FASTTRAP_RETURN_AFRAMES		4
+#define	FASTTRAP_ENTRY_AFRAMES		3
+#define	FASTTRAP_OFFSET_AFRAMES		3
 
 #ifdef	__cplusplus
 }

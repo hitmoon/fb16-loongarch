@@ -21,7 +21,7 @@ _plockstat=	plockstat
 .endif
 
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "arm" || \
-    ${MACHINE_CPUARCH} == "riscv"
+    ${MACHINE_CPUARCH} == "loongarch" || ${MACHINE_CPUARCH} == "riscv"
 _dtrace=	dtrace
 _dwatch=	dwatch
 _lockstat=	lockstat
