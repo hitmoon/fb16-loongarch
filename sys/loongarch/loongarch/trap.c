@@ -325,6 +325,13 @@ do_trap_supervisor(struct trapframe *frame)
 		return;
 	}
 
+#ifdef KDB
+	if (kdb_active) {
+		kdb_reenter();
+		return;
+	}
+#endif
+
 #ifdef KDTRACE_HOOKS
 	if (dtrace_trap_func != NULL && (*dtrace_trap_func)(frame, exception))
 		return;
@@ -365,16 +372,20 @@ do_trap_supervisor(struct trapframe *frame)
 		panic("No debugger in kernel.\n");
 #endif
 		break;
-	case EXCCODE_WATCH:
-		la_watch_kern_handler(frame);
+	case EXCCODE_WATCH: {
+		int watch_code;
+
+		watch_code = la_watch_kern_handler(frame);
 #ifdef KDB
-		kdb_trap(exception, 0, frame);
+		kdb_trap(exception, watch_code, frame);
 #else
+		(void)watch_code;
 		dump_regs(frame);
 		panic("Watchpoint exception in kernel at %#lx\n",
 		    (unsigned long)frame->tf_era);
 #endif
 		break;
+	}
 	case EXCCODE_INE:
 		dump_regs(frame);
 		panic("Illegal instruction at 0x%016lx\n", frame->tf_era);

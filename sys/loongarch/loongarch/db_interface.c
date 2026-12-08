@@ -28,6 +28,7 @@
 
 #include <sys/cdefs.h>
 #include <sys/param.h>
+#include <sys/systm.h>
 #include <sys/proc.h>
 #include <vm/vm.h>
 #include <vm/pmap.h>
@@ -40,23 +41,38 @@
 #include <ddb/ddb.h>
 #include <ddb/db_variables.h>
 
+#include <machine/atomic.h>
 #include <machine/cpu.h>
 #include <machine/pcb.h>
 #include <machine/stack.h>
 #include <machine/vmparam.h>
 
+CTASSERT(offsetof(struct pcb, s[8]) == offsetof(struct trapframe, s[8]));
+
 static int
 db_frame(struct db_variable *vp, db_expr_t *valuep, int op)
 {
+	uintptr_t offset;
 	long *reg;
 
-	if (kdb_frame == NULL)
-		return (0);
+	offset = (uintptr_t)vp->valuep;
+	if (kdb_thread != curthread) {
+		if (kdb_thrctx == NULL ||
+		    offset >= offsetof(struct trapframe, tf_crmd)) {
+			if (op == DB_VAR_GET)
+				*valuep = 0;
+			return (0);
+		}
+		reg = (long *)((uintptr_t)kdb_thrctx + offset);
+	} else {
+		if (kdb_frame == NULL)
+			return (0);
+		reg = (long *)((uintptr_t)kdb_frame + offset);
+	}
 
-	reg = (long *)((uintptr_t)kdb_frame + (db_expr_t)vp->valuep);
 	if (op == DB_VAR_GET)
 		*valuep = *reg;
-	else
+	else if (offset != 0)
 		*reg = *valuep;
 	return (1);
 }
@@ -112,9 +128,11 @@ db_show_mdpcpu(struct pcpu *pc)
 {
 	db_printf("curpmap      = %p\n", pc->pc_curpmap);
 	db_printf("pending_ipis = %x\n", pc->pc_pending_ipis);
-	db_printf("cpuid       	= %u\n", pc->pc_cpuid);
 	db_printf("kernel_sp    = 0x%lx\n", pc->pc_kernel_sp);
 	db_printf("asid_value   = 0x%lx\n", pc->pc_asid_value);
+	db_printf("asid_mask    = 0x%x\n", pc->pc_asid_mask);
+	db_printf("acpi_id      = %u\n", pc->pc_acpi_id);
+	db_printf("watch_armed  = 0x%x\n", pc->pc_watch_armed);
 }
 
 /*
@@ -126,6 +144,9 @@ db_read_bytes(vm_offset_t addr, size_t size, char *data)
 	jmp_buf jb;
 	void *prev_jb;
 	const char *src;
+	uint64_t tmp64;
+	uint32_t tmp32;
+	uint16_t tmp16;
 	int ret;
 
 	prev_jb = kdb_jmpbuf(jb);
@@ -133,6 +154,22 @@ db_read_bytes(vm_offset_t addr, size_t size, char *data)
 
 	if (ret == 0) {
 		src = (const char *)addr;
+
+		/*
+		 * Perform a native-sized memory access, if possible. This
+		 * enables reading from MMIO devices that don't support single
+		 * byte access.
+		 */
+		if (size == 8 && (addr & 7) == 0) {
+			tmp64 = *((const volatile uint64_t *)(const void *)src);
+			src = (const char *)&tmp64;
+		} else if (size == 4 && (addr & 3) == 0) {
+			tmp32 = *((const volatile uint32_t *)(const void *)src);
+			src = (const char *)&tmp32;
+		} else if (size == 2 && (addr & 1) == 0) {
+			tmp16 = *((const volatile uint16_t *)(const void *)src);
+			src = (const char *)&tmp16;
+		}
 		while (size-- > 0)
 			*data++ = *src++;
 	}
@@ -150,15 +187,36 @@ db_write_bytes(vm_offset_t addr, size_t size, char *data)
 	jmp_buf jb;
 	void *prev_jb;
 	char *dst;
+	uint64_t tmp64;
+	uint32_t tmp32;
+	uint16_t tmp16;
 	int ret;
 
 	prev_jb = kdb_jmpbuf(jb);
 	ret = setjmp(jb);
 	if (ret == 0) {
 		dst = (char *)addr;
-		while (size-- > 0)
-			*dst++ = *data++;
 
+		/*
+		 * Perform a native-sized memory access, if possible. This
+		 * enables writing to MMIO devices that don't support single
+		 * byte access.
+		 */
+		if (size == 8 && (addr & 7) == 0) {
+			memcpy(&tmp64, data, sizeof(tmp64));
+			*((volatile uint64_t *)(void *)dst) = tmp64;
+		} else if (size == 4 && (addr & 3) == 0) {
+			memcpy(&tmp32, data, sizeof(tmp32));
+			*((volatile uint32_t *)(void *)dst) = tmp32;
+		} else if (size == 2 && (addr & 1) == 0) {
+			memcpy(&tmp16, data, sizeof(tmp16));
+			*((volatile uint16_t *)(void *)dst) = tmp16;
+		} else {
+			while (size-- > 0)
+				*dst++ = *data++;
+		}
+
+		mb();
 		/* Invalidate I-cache */
 		flush_icache();
 	}

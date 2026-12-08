@@ -61,6 +61,7 @@
 #include <machine/smp.h>
 #include <machine/tlb.h>
 #include <machine/vmparam.h>
+#include <machine/watch.h>
 
 #ifdef FDT
 #include <dev/ofw/openfirm.h>
@@ -644,8 +645,10 @@ ipi_handler(void *arg)
 
 				/*
 				 * The kernel debugger might have set a
-				 * breakpoint, so flush the instruction cache.
+				 * breakpoint or watchpoint, so flush the
+				 * instruction cache and sync debug CSRs.
 				 */
+				la_watch_sync_kern();
 				flush_icache();
 				break;
 			case IPI_HARDCLOCK:

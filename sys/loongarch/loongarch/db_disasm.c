@@ -92,6 +92,11 @@ static void pr_r_i14s2(struct op *op, vm_offset_t loc, uint32_t insn)
 	db_printf("%-9s\t%s, %s, %d", op->name,
 	    rname[RD(insn)], rname[RJ(insn)], SI14(insn) * 4);
 }
+static void pr_rr_i16(struct op *op, vm_offset_t loc, uint32_t insn)
+{
+	db_printf("%-9s\t%s, %s, %d", op->name,
+	    rname[RD(insn)], rname[RJ(insn)], SI16(insn));
+}
 static void pr_rr_i16s2(struct op *op, vm_offset_t loc, uint32_t insn)
 {
 	db_printf("%-9s\t%s, %s, %d", op->name,
@@ -99,7 +104,12 @@ static void pr_rr_i16s2(struct op *op, vm_offset_t loc, uint32_t insn)
 }
 static void pr_r_csr(struct op *op, vm_offset_t loc, uint32_t insn)
 {
-	db_printf("%-9s\t%s, %d", op->name, rname[RD(insn)], CSR(insn));
+	db_printf("%-9s\t%s, %#x", op->name, rname[RD(insn)], CSR(insn));
+}
+static void pr_rr_csr(struct op *op, vm_offset_t loc, uint32_t insn)
+{
+	db_printf("%-9s\t%s, %s, %#x", op->name,
+	    rname[RD(insn)], rname[RJ(insn)], CSR(insn));
 }
 static void pr_rr(struct op *op, vm_offset_t loc, uint32_t insn)
 {
@@ -211,20 +221,26 @@ static const struct op ops[] = {
 	{ "ld.hu",0x2a400000, 0xffc00000, pr_rr_i12 },
 	{ "ld.wu",0x2a800000, 0xffc00000, pr_rr_i12 },
 
-	/* LL/SC: @r_i14s2, bits[31:24] */
-	{ "ll.w", 0x20000000, 0xff000000, pr_r_i14s2 },
-	{ "sc.w", 0x21000000, 0xff000000, pr_r_i14s2 },
-	{ "ll.d", 0x22000000, 0xff000000, pr_r_i14s2 },
-	{ "sc.d", 0x23000000, 0xff000000, pr_r_i14s2 },
+	/* LL/SC and ptr loads/stores: @r_i14s2, bits[31:24] */
+	{ "ll.w",    0x20000000, 0xff000000, pr_r_i14s2 },
+	{ "sc.w",    0x21000000, 0xff000000, pr_r_i14s2 },
+	{ "ll.d",    0x22000000, 0xff000000, pr_r_i14s2 },
+	{ "sc.d",    0x23000000, 0xff000000, pr_r_i14s2 },
+	{ "ldptr.w", 0x24000000, 0xff000000, pr_r_i14s2 },
+	{ "stptr.w", 0x25000000, 0xff000000, pr_r_i14s2 },
+	{ "ldptr.d", 0x26000000, 0xff000000, pr_r_i14s2 },
+	{ "stptr.d", 0x27000000, 0xff000000, pr_r_i14s2 },
 
-	/* ALU reg-imm: @rr_i12, bits[31:22] */
-	{ "slti",  0x02000000, 0xffc00000, pr_rr_i12 },
-	{ "sltui", 0x02400000, 0xffc00000, pr_rr_i12 },
-	{ "addi.w",0x02800000, 0xffc00000, pr_rr_i12 },
-	{ "addi.d",0x02c00000, 0xffc00000, pr_rr_i12 },
-	{ "andi",  0x03400000, 0xffc00000, pr_rr_ui12 },
-	{ "ori",   0x03800000, 0xffc00000, pr_rr_ui12 },
-	{ "xori",  0x03c00000, 0xffc00000, pr_rr_ui12 },
+	/* ALU reg-imm: @rr_i12 / @rr_i16, bits[31:22] / bits[31:26] */
+	{ "slti",      0x02000000, 0xffc00000, pr_rr_i12 },
+	{ "sltui",     0x02400000, 0xffc00000, pr_rr_i12 },
+	{ "addi.w",    0x02800000, 0xffc00000, pr_rr_i12 },
+	{ "addi.d",    0x02c00000, 0xffc00000, pr_rr_i12 },
+	{ "lu52i.d",   0x03000000, 0xffc00000, pr_rr_i12 },
+	{ "andi",      0x03400000, 0xffc00000, pr_rr_ui12 },
+	{ "ori",       0x03800000, 0xffc00000, pr_rr_ui12 },
+	{ "xori",      0x03c00000, 0xffc00000, pr_rr_ui12 },
+	{ "addu16i.d", 0x10000000, 0xfc000000, pr_rr_i16 },
 
 	/* lui-type: @r_i20, bits[31:25] */
 	{ "lu12i.w",   0x14000000, 0xfe000000, pr_r_i20 },
@@ -262,9 +278,11 @@ static const struct op ops[] = {
 	{ "div.d",   0x00220000, 0xffff8000, pr_rrr },
 	{ "mod.d",   0x00228000, 0xffff8000, pr_rrr },
 
-	/* Sign extension @rr */
-	{ "ext.w.b", 0x00005c00, 0xfffffc00, pr_rr },
-	{ "ext.w.h", 0x00005800, 0xfffffc00, pr_rr },
+	/* Sign extension & misc @rr */
+	{ "ext.w.b",  0x00005c00, 0xfffffc00, pr_rr },
+	{ "ext.w.h",  0x00005800, 0xfffffc00, pr_rr },
+	{ "rdtime.d", 0x00006800, 0xfffffc00, pr_rr },
+	{ "cpucfg",   0x00006c00, 0xfffffc00, pr_rr },
 
 	/* Shifts by immediate: rd, rj, imm5 [14:10] / imm6 [15:10] */
 	{ "slli.w", 0x00408000, 0xffff8000, pr_rr_sh5 },
@@ -282,30 +300,55 @@ static const struct op ops[] = {
 	#undef RRR
 
 	/* Indexed loads/stores @rrr, bits[31:15] */
-	{ "ldx.b", 0x38000000, 0xffff8000, pr_rrr },
-	{ "ldx.h", 0x38040000, 0xffff8000, pr_rrr },
-	{ "ldx.w", 0x38080000, 0xffff8000, pr_rrr },
-	{ "ldx.d", 0x380c0000, 0xffff8000, pr_rrr },
-	{ "stx.b", 0x38100000, 0xffff8000, pr_rrr },
-	{ "stx.h", 0x38140000, 0xffff8000, pr_rrr },
-	{ "stx.w", 0x38180000, 0xffff8000, pr_rrr },
-	{ "stx.d", 0x381c0000, 0xffff8000, pr_rrr },
+	{ "ldx.b",  0x38000000, 0xffff8000, pr_rrr },
+	{ "ldx.h",  0x38040000, 0xffff8000, pr_rrr },
+	{ "ldx.w",  0x38080000, 0xffff8000, pr_rrr },
+	{ "ldx.d",  0x380c0000, 0xffff8000, pr_rrr },
+	{ "stx.b",  0x38100000, 0xffff8000, pr_rrr },
+	{ "stx.h",  0x38140000, 0xffff8000, pr_rrr },
+	{ "stx.w",  0x38180000, 0xffff8000, pr_rrr },
+	{ "stx.d",  0x381c0000, 0xffff8000, pr_rrr },
+	{ "ldx.bu", 0x38200000, 0xffff8000, pr_rrr },
+	{ "ldx.hu", 0x38240000, 0xffff8000, pr_rrr },
+	{ "ldx.wu", 0x38280000, 0xffff8000, pr_rrr },
 
 	/* Atomics @rrr, bits[31:15] — operand order is rd, rk, rj */
-	{ "amswap.w", 0x38600000, 0xffff8000, pr_am },
-	{ "amswap.d", 0x38608000, 0xffff8000, pr_am },
-	{ "amadd.w",  0x38610000, 0xffff8000, pr_am },
-	{ "amadd.d",  0x38618000, 0xffff8000, pr_am },
-	{ "amand.w",  0x38620000, 0xffff8000, pr_am },
-	{ "amand.d",  0x38628000, 0xffff8000, pr_am },
-	{ "amor.w",   0x38630000, 0xffff8000, pr_am },
-	{ "amor.d",   0x38638000, 0xffff8000, pr_am },
-	{ "amxor.w",  0x38640000, 0xffff8000, pr_am },
-	{ "amxor.d",  0x38648000, 0xffff8000, pr_am },
-	{ "ammax.w",  0x38650000, 0xffff8000, pr_am },
-	{ "ammax.d",  0x38658000, 0xffff8000, pr_am },
-	{ "ammin.w",  0x38660000, 0xffff8000, pr_am },
-	{ "ammin.d",  0x38668000, 0xffff8000, pr_am },
+	{ "amswap.w",    0x38600000, 0xffff8000, pr_am },
+	{ "amswap.d",    0x38608000, 0xffff8000, pr_am },
+	{ "amadd.w",     0x38610000, 0xffff8000, pr_am },
+	{ "amadd.d",     0x38618000, 0xffff8000, pr_am },
+	{ "amand.w",     0x38620000, 0xffff8000, pr_am },
+	{ "amand.d",     0x38628000, 0xffff8000, pr_am },
+	{ "amor.w",      0x38630000, 0xffff8000, pr_am },
+	{ "amor.d",      0x38638000, 0xffff8000, pr_am },
+	{ "amxor.w",     0x38640000, 0xffff8000, pr_am },
+	{ "amxor.d",     0x38648000, 0xffff8000, pr_am },
+	{ "ammax.w",     0x38650000, 0xffff8000, pr_am },
+	{ "ammax.d",     0x38658000, 0xffff8000, pr_am },
+	{ "ammin.w",     0x38660000, 0xffff8000, pr_am },
+	{ "ammin.d",     0x38668000, 0xffff8000, pr_am },
+	{ "ammax.wu",    0x38670000, 0xffff8000, pr_am },
+	{ "ammax.du",    0x38678000, 0xffff8000, pr_am },
+	{ "ammin.wu",    0x38680000, 0xffff8000, pr_am },
+	{ "ammin.du",    0x38688000, 0xffff8000, pr_am },
+	{ "amswap_db.w", 0x38690000, 0xffff8000, pr_am },
+	{ "amswap_db.d", 0x38698000, 0xffff8000, pr_am },
+	{ "amadd_db.w",  0x386a0000, 0xffff8000, pr_am },
+	{ "amadd_db.d",  0x386a8000, 0xffff8000, pr_am },
+	{ "amand_db.w",  0x386b0000, 0xffff8000, pr_am },
+	{ "amand_db.d",  0x386b8000, 0xffff8000, pr_am },
+	{ "amor_db.w",   0x386c0000, 0xffff8000, pr_am },
+	{ "amor_db.d",   0x386c8000, 0xffff8000, pr_am },
+	{ "amxor_db.w",  0x386d0000, 0xffff8000, pr_am },
+	{ "amxor_db.d",  0x386d8000, 0xffff8000, pr_am },
+	{ "ammax_db.w",  0x386e0000, 0xffff8000, pr_am },
+	{ "ammax_db.d",  0x386e8000, 0xffff8000, pr_am },
+	{ "ammin_db.w",  0x386f0000, 0xffff8000, pr_am },
+	{ "ammin_db.d",  0x386f8000, 0xffff8000, pr_am },
+	{ "ammax_db.wu", 0x38700000, 0xffff8000, pr_am },
+	{ "ammax_db.du", 0x38708000, 0xffff8000, pr_am },
+	{ "ammin_db.wu", 0x38710000, 0xffff8000, pr_am },
+	{ "ammin_db.du", 0x38718000, 0xffff8000, pr_am },
 
 	/* Branches: @r_offs21 / @rr_offs16 / @offs26 */
 	{ "beqz", 0x40000000, 0xfc000000, pr_brz },
@@ -321,15 +364,32 @@ static const struct op ops[] = {
 	{ "bgeu", 0x6c000000, 0xfc000000, pr_brr },
 
 	/* Special */
-	{ "cacop",   0x06000000, 0xffc00000, pr_cacop },
-	{ "dbar",    0x38720000, 0xffff8000, pr_hint },
-	{ "syscall", 0x002b0000, 0xffff8000, pr_i15 },
-	{ "break",   0x002a0000, 0xffff8000, pr_i15 },
-	{ "idle",    0x06488000, 0xffff8000, pr_hint },
-	{ "ertn",    0x06483800, 0xffffffff, pr_r },
-	{ "invtlb",  0x06498000, 0xffff8000, pr_invtlb },
-	/* csrrd: bits[9:5] must be zero (csrwr=1, csrxchg=reg differ there) */
-	{ "csrrd",   0x04000000, 0xff0003e0, pr_r_csr },
+	{ "cacop",     0x06000000, 0xffc00000, pr_cacop },
+	{ "dbar",      0x38720000, 0xffff8000, pr_hint },
+	{ "ibar",      0x38728000, 0xffff8000, pr_hint },
+	{ "syscall",   0x002b0000, 0xffff8000, pr_i15 },
+	{ "break",     0x002a0000, 0xffff8000, pr_i15 },
+	{ "idle",      0x06488000, 0xffff8000, pr_hint },
+	{ "iocsrrd.b", 0x06480000, 0xfffffc00, pr_rr },
+	{ "iocsrrd.h", 0x06480400, 0xfffffc00, pr_rr },
+	{ "iocsrrd.w", 0x06480800, 0xfffffc00, pr_rr },
+	{ "iocsrrd.d", 0x06480c00, 0xfffffc00, pr_rr },
+	{ "iocsrwr.b", 0x06481000, 0xfffffc00, pr_rr },
+	{ "iocsrwr.h", 0x06481400, 0xfffffc00, pr_rr },
+	{ "iocsrwr.w", 0x06481800, 0xfffffc00, pr_rr },
+	{ "iocsrwr.d", 0x06481c00, 0xfffffc00, pr_rr },
+	{ "tlbclr",    0x06482000, 0xffffffff, pr_r },
+	{ "tlbflush",  0x06482400, 0xffffffff, pr_r },
+	{ "tlbsrch",   0x06482800, 0xffffffff, pr_r },
+	{ "tlbrd",     0x06482c00, 0xffffffff, pr_r },
+	{ "tlbwr",     0x06483000, 0xffffffff, pr_r },
+	{ "tlbfill",   0x06483400, 0xffffffff, pr_r },
+	{ "ertn",      0x06483800, 0xffffffff, pr_r },
+	{ "invtlb",    0x06498000, 0xffff8000, pr_invtlb },
+	/* csrrd (rj==0), csrwr (rj==1), csrxchg (rj>=2); keep order. */
+	{ "csrrd",     0x04000000, 0xff0003e0, pr_r_csr },
+	{ "csrwr",     0x04000020, 0xff0003e0, pr_r_csr },
+	{ "csrxchg",   0x04000000, 0xff000000, pr_rr_csr },
 	{ NULL, 0, 0, NULL },
 };
 
@@ -345,10 +405,11 @@ db_disasm(vm_offset_t loc, bool altfmt)
 		if (((insn ^ op->match) & op->mask) != 0)
 			continue;
 		op->pr(__DECONST(struct op *, op), loc, insn);
+		db_printf("\n");
 		return (loc + 4);
 	}
 
 	/* Unknown instruction: print raw hex */
-	db_printf("%08x", insn);
+	db_printf("%08x\n", insn);
 	return (loc + 4);
 }
