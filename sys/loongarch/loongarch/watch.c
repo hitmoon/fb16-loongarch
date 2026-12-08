@@ -61,6 +61,7 @@ CTASSERT(LA_WATCH_NSLOTS == LA_WATCH_SLOTS);
 
 static u_int	la_watch_slots;	/* DB slot count, from MWPC */
 static u_int	la_ib_slots;	/* IB slot count, from FWPC */
+static uint32_t	la_kern_watch_mask;	/* DB slots reserved by DDB */
 
 /*
  * User-facing config for the debug sysctl (written then committed via
@@ -200,6 +201,8 @@ la_watch_load(struct thread *td)
 		asid = pmap_get_asid(pm, cpuid);
 
 		for (i = 0; i < la_watch_slots; i++) {
+			if ((la_kern_watch_mask & (1u << i)) != 0)
+				continue;
 			if ((dirty & (1u << i)) == 0)
 				continue;
 			if ((want_db & (1u << i)) != 0 &&
@@ -381,6 +384,7 @@ struct la_kern_watch_entry {
 };
 static struct la_kern_watch_entry la_kern_watch[LA_WATCH_NSLOTS];
 static unsigned la_kern_narmed;
+static uint32_t la_cpu_kern_watch_mask[MAXCPU];
 
 /* DDB instruction breakpoints (hbreak); IB0 is reserved for single-step. */
 static struct la_kern_watch_entry la_kern_hbreak[LA_WATCH_NSLOTS];
@@ -409,18 +413,19 @@ kdb_cpu_set_watchpoint(vm_offset_t addr, vm_size_t size, int access)
 	if (mode == 0)
 		return (EINVAL);
 
-	for (i = 0; i < LA_WATCH_NSLOTS; i++)
+	for (i = 0; i < la_watch_slots; i++)
 		if (la_kern_watch[i].ctrl == 0)
 			break;
-	if (i == LA_WATCH_NSLOTS)
+	if (i == la_watch_slots)
 		return (EBUSY);
 
 	ctrl = CSR_DBC_PLV0 | mode | la_size_bits(size);
 	la_kern_watch[i].addr = addr;
 	la_kern_watch[i].size = size;
 	la_kern_watch[i].ctrl = ctrl;
+	la_kern_watch_mask |= (1u << i);
+	la_cpu_kern_watch_mask[PCPU_GET(cpuid)] |= (1u << i);
 	la_db_program(i, addr, ctrl, 0);	/* ASID 0 = don't-care */
-	PCPU_SET(watch_armed, PCPU_GET(watch_armed) | (1u << i));
 
 	if (la_kern_narmed++ == 0 && kdb_frame != NULL)
 		kdb_frame->tf_prmd |= CSR_PRMD_PWE;
@@ -432,15 +437,19 @@ kdb_cpu_clr_watchpoint(vm_offset_t addr, vm_size_t size)
 {
 	unsigned i;
 
-	for (i = 0; i < LA_WATCH_NSLOTS; i++) {
+	for (i = 0; i < la_watch_slots; i++) {
 		if (la_kern_watch[i].ctrl == 0 ||
 		    la_kern_watch[i].addr != addr ||
 		    la_kern_watch[i].size != size)
 			continue;
 		la_kern_watch[i].ctrl = 0;
+		la_kern_watch_mask &= ~(1u << i);
+		la_cpu_kern_watch_mask[PCPU_GET(cpuid)] &= ~(1u << i);
 		la_db_program(i, 0, 0, 0);
-		PCPU_SET(watch_armed, PCPU_GET(watch_armed) & ~(1u << i));
-		if (--la_kern_narmed == 0 && kdb_frame != NULL)
+		if (la_kern_narmed > 0)
+			la_kern_narmed--;
+		if (la_kern_narmed == 0 && la_kern_hbreak_count == 0 &&
+		    kdb_frame != NULL)
 			kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
 		return (0);
 	}
@@ -486,6 +495,9 @@ kdb_cpu_clr_breakpoint(vm_offset_t addr)
 		la_ib_program(i, 0, 0, 0);
 		if (la_kern_hbreak_count > 0)
 			la_kern_hbreak_count--;
+		if (la_kern_narmed == 0 && la_kern_hbreak_count == 0 &&
+		    kdb_frame != NULL)
+			kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
 		return (0);
 	}
 	return (EINVAL);
@@ -496,12 +508,14 @@ kdb_cpu_clr_breakpoint(vm_offset_t addr)
  * `continue' does not immediately refire on the same instruction (there is no
  * per-instruction RF for data watchpoints).
  */
-void
+int
 la_watch_kern_handler(struct trapframe *frame)
 {
 	uint64_t mwps, fwps;
 	unsigned i;
+	int code;
 
+	code = LA_WATCH_TRAP_NONE;
 	mwps = csr_read64(LOONGARCH_CSR_MWPS);
 	if (mwps != 0)
 		csr_write64(mwps, LOONGARCH_CSR_MWPS);	/* W1C */
@@ -519,35 +533,46 @@ la_watch_kern_handler(struct trapframe *frame)
 			csr_write64(0, LOONGARCH_CSR_IB0CTRL);
 			PCPU_SET(watch_armed, PCPU_GET(watch_armed) &
 			    ~LA_WATCH_IB0_BIT);
+			code |= LA_WATCH_TRAP_SSTEP;
+		}
+		if ((fwps & 0xfeul) != 0)
+			code |= LA_WATCH_TRAP_HBREAK;
+	}
+
+	if (mwps != 0) {
+		for (i = 0; i < la_watch_slots; i++) {
+			if ((mwps & (1ul << i)) == 0)
+				continue;
+			la_db_program(i, 0, 0, 0);
+			la_cpu_kern_watch_mask[PCPU_GET(cpuid)] &= ~(1u << i);
+			la_kern_watch_mask &= ~(1u << i);
+			if (la_kern_watch[i].ctrl != 0) {
+				la_kern_watch[i].ctrl = 0;
+				if (la_kern_narmed > 0)
+					la_kern_narmed--;
+			}
+			code |= LA_WATCH_TRAP_DATA;
 		}
 	}
 
-	for (i = 0; i < la_watch_slots; i++) {
-		if ((mwps & (1ul << i)) == 0)
-			continue;
-		la_db_program(i, 0, 0, 0);
-		PCPU_SET(watch_armed, PCPU_GET(watch_armed) & ~(1u << i));
-		if (la_kern_watch[i].ctrl != 0) {
-			la_kern_watch[i].ctrl = 0;
-			if (la_kern_narmed > 0)
-				la_kern_narmed--;
-		}
-	}
-	if (kdb_frame != NULL) {
-		if (la_kern_narmed > 0 || la_kern_hbreak_count > 0)
-			kdb_frame->tf_prmd |= CSR_PRMD_PWE;
-		else
-			kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
-	}
+	if (la_kern_narmed > 0 || la_kern_hbreak_count > 0)
+		frame->tf_prmd |= CSR_PRMD_PWE;
+	else
+		frame->tf_prmd &= ~CSR_PRMD_PWE;
 
-	printf("KWATCH HIT: badvaddr=%#lx era=%#lx MWPS=%#lx FWPS=%#lx\n",
-	    (unsigned long)frame->tf_badvaddr, (unsigned long)frame->tf_era,
-	    (unsigned long)mwps, (unsigned long)fwps);
+	if ((code & LA_WATCH_TRAP_DATA) != 0)
+		printf("KWATCH HIT: badvaddr=%#lx era=%#lx MWPS=%#lx "
+		    "FWPS=%#lx\n", (unsigned long)frame->tf_badvaddr,
+		    (unsigned long)frame->tf_era, (unsigned long)mwps,
+		    (unsigned long)fwps);
+
+	return (code);
 }
 
 /*
- * DDB single-step: arm IB0 (PLV0) at the current PC and set FWPS.SKIP so one
- * kernel instruction executes before EXCCODE_WATCH re-enters the debugger.
+ * DDB single-step: arm IB0 (PLV0) with wildcard mask (~0ULL) and set FWPS.SKIP
+ * so the current instruction executes once before EXCCODE_WATCH traps on the
+ * immediately following instruction.
  * tf_prmd.PWE is set so CRMD.WE re-enables in kernel mode on ertn.
  */
 void
@@ -557,7 +582,7 @@ kdb_cpu_set_singlestep(void)
 	if (kdb_frame == NULL)
 		return;
 	csr_write64(kdb_frame->tf_era, LOONGARCH_CSR_IB0ADDR);
-	csr_write64(0, LOONGARCH_CSR_IB0MASK);
+	csr_write64(~0ULL, LOONGARCH_CSR_IB0MASK);
 	csr_write64(CSR_DBC_PLV0, LOONGARCH_CSR_IB0CTRL);
 	csr_write64(0, LOONGARCH_CSR_IB0ASID);
 	csr_write64(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
@@ -571,6 +596,48 @@ kdb_cpu_clear_singlestep(void)
 
 	csr_write64(0, LOONGARCH_CSR_IB0CTRL);
 	PCPU_SET(watch_armed, PCPU_GET(watch_armed) & ~LA_WATCH_IB0_BIT);
+	if (kdb_frame != NULL && la_kern_narmed == 0 &&
+	    la_kern_hbreak_count == 0)
+		kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
+}
+
+void
+la_watch_sync_kern(void)
+{
+	struct trapframe *tf;
+	uint32_t armed;
+	unsigned i, cpuid;
+
+	cpuid = PCPU_GET(cpuid);
+	armed = la_cpu_kern_watch_mask[cpuid];
+
+	for (i = 0; i < la_watch_slots; i++) {
+		if (la_kern_watch[i].ctrl != 0) {
+			la_db_program(i, la_kern_watch[i].addr,
+			    la_kern_watch[i].ctrl, 0);
+			armed |= (1u << i);
+		} else if ((armed & (1u << i)) != 0) {
+			la_db_program(i, 0, 0, 0);
+			armed &= ~(1u << i);
+		}
+	}
+	la_cpu_kern_watch_mask[cpuid] = armed;
+
+	for (i = 1; i < la_ib_slots; i++) {
+		if (la_kern_hbreak[i].ctrl != 0)
+			la_ib_program(i, la_kern_hbreak[i].addr,
+			    la_kern_hbreak[i].ctrl, 0);
+		else
+			la_ib_program(i, 0, 0, 0);
+	}
+
+	tf = curthread->td_intr_frame;
+	if (tf != NULL && (tf->tf_prmd & CSR_PRMD_PPLV) == 0) {
+		if (la_kern_narmed > 0 || la_kern_hbreak_count > 0)
+			tf->tf_prmd |= CSR_PRMD_PWE;
+		else
+			tf->tf_prmd &= ~CSR_PRMD_PWE;
+	}
 }
 
 void
@@ -578,7 +645,7 @@ db_md_list_watchpoints(void)
 {
 	unsigned i;
 
-	for (i = 0; i < LA_WATCH_NSLOTS; i++) {
+	for (i = 0; i < la_watch_slots; i++) {
 		if (la_kern_watch[i].ctrl == 0)
 			continue;
 		db_printf("  slot %u: addr=%#lx size=%lu ctrl=%#x (PLV0)\n",
@@ -620,8 +687,15 @@ kdb_cpu_clr_watchpoint(vm_offset_t addr, vm_size_t size)
 	return (0);
 }
 
-void
+int
 la_watch_kern_handler(struct trapframe *frame)
+{
+
+	return (LA_WATCH_TRAP_NONE);
+}
+
+void
+la_watch_sync_kern(void)
 {
 }
 

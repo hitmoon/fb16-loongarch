@@ -293,7 +293,8 @@ makectx(struct trapframe *tf, struct pcb *pcb)
 {
 
 	pcb->r0 = tf->r0;
-	pcb->ra = tf->tf_ra;
+	/* NB: pcb->ra holds the trapping PC for kdb/ddb backtraces. */
+	pcb->ra = tf->tf_era;
 	pcb->tp = tf->tf_tp;
 	pcb->sp = tf->tf_sp;
 	memcpy(pcb->a, tf->tf_a, sizeof(pcb->a));

@@ -43,7 +43,7 @@
 #include <machine/vmparam.h>
 
 static void
-db_stack_trace_cmd(struct thread *td, struct unwind_state *frame)
+db_stack_trace_cmd(struct thread *td, struct unwind_state *frame, int count)
 {
 	const char *name;
 	db_expr_t offset;
@@ -51,7 +51,7 @@ db_stack_trace_cmd(struct thread *td, struct unwind_state *frame)
 	c_db_sym_t sym;
 	uint64_t pc;
 
-	while (1) {
+	while (count == -1 || count-- > 0) {
 		pc = frame->pc;
 
 		sym = db_search_symbol(pc, DB_STGY_ANY, &offset);
@@ -68,6 +68,7 @@ db_stack_trace_cmd(struct thread *td, struct unwind_state *frame)
 		if (strcmp(name, "cpu_exception_handler_supervisor") == 0 ||
 		    strcmp(name, "cpu_exception_handler_user") == 0) {
 			struct trapframe *tf;
+			uint64_t exccode;
 
 			tf = (struct trapframe *)(uintptr_t)frame->sp;
 			if (!kstack_contains(td, (vm_offset_t)tf,
@@ -76,24 +77,23 @@ db_stack_trace_cmd(struct thread *td, struct unwind_state *frame)
 				break;
 			}
 
-			if (tf->tf_estat & CSR_ESTAT_IS) {
+			exccode = (tf->tf_estat & CSR_ESTAT_EXC) >>
+			    CSR_ESTAT_EXC_SHIFT;
+			if (exccode == EXCCODE_RSV) {
 				db_printf("--- interrupt %ld\n",
 				    (tf->tf_estat & CSR_ESTAT_IS));
-			} else if ((tf->tf_estat & CSR_ESTAT_EXC) ==
-			    (EXCCODE_SYS << CSR_ESTAT_EXC_SHIFT)) {
+			} else if (exccode == EXCCODE_SYS) {
 				db_printf("--- syscall");
 				db_decode_syscall(td, td->td_sa.code);
 				db_printf("\n");
 			} else {
 				db_printf("--- exception %ld, tval = %#lx\n",
-				    (tf->tf_estat & CSR_ESTAT_EXC) >>
-				    CSR_ESTAT_EXC_SHIFT,
-				    tf->tf_badvaddr);
+				    exccode, tf->tf_badvaddr);
 			}
 			frame->sp = tf->tf_sp;
-			frame->fp = tf->tf_s[0];
+			frame->fp = tf->tf_fp;
 			frame->pc = tf->tf_era;
-			if (!INKERNEL(frame->fp))
+			if (!INKERNEL(frame->pc) || !INKERNEL(frame->fp))
 				break;
 			continue;
 		}
@@ -115,9 +115,9 @@ db_trace_thread(struct thread *thr, int count)
 	ctx = kdb_thr_ctx(thr);
 
 	frame.sp = ctx->pcb_sp;
-	frame.fp = ctx->pcb_s[0];
+	frame.fp = ctx->fp;
 	frame.pc = ctx->pcb_ra;
-	db_stack_trace_cmd(thr, &frame);
+	db_stack_trace_cmd(thr, &frame, count);
 	return (0);
 }
 
@@ -131,5 +131,5 @@ db_trace_self(void)
 	frame.sp = sp;
 	frame.fp = (uintptr_t)__builtin_frame_address(0);
 	frame.pc = (uintptr_t)db_trace_self;
-	db_stack_trace_cmd(curthread, &frame);
+	db_stack_trace_cmd(curthread, &frame, -1);
 }
