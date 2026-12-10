@@ -127,6 +127,8 @@ reloc_plt(Obj_Entry *obj, int flags __unused, RtldLockState *lockstate __unused)
 		case R_LARCH_IRELATIVE:
 			obj->irelative = true;
 			break;
+		case R_LARCH_NONE:
+			break;
 		default:
 			_rtld_error("Unknown relocation type %u in PLT",
 			    (unsigned int)ELF_R_TYPE(rela->r_info));
@@ -148,13 +150,16 @@ reloc_jmpslots(Obj_Entry *obj, int flags, RtldLockState *lockstate)
 	const Elf_Rela *rela;
 	const Elf_Sym *def;
 
+	if (obj->jmpslots_done)
+		return (0);
+
 	relalim = (const Elf_Rela *)((const char *)obj->pltrela +
 	    obj->pltrelasize);
 	for (rela = obj->pltrela; rela < relalim; rela++) {
-		Elf_Addr *where;
+		Elf_Addr *where, target;
 
 		where = (Elf_Addr *)(obj->relocbase + rela->r_offset);
-		switch(ELF_R_TYPE(rela->r_info)) {
+		switch (ELF_R_TYPE(rela->r_info)) {
 		case R_LARCH_JUMP_SLOT:
 			def = find_symdef(ELF_R_SYM(rela->r_info), obj,
 			    &defobj, SYMLOOK_IN_PLT | flags, NULL, lockstate);
@@ -168,7 +173,12 @@ reloc_jmpslots(Obj_Entry *obj, int flags, RtldLockState *lockstate)
 				continue;
 			}
 
-			*where = (Elf_Addr)(defobj->relocbase + def->st_value);
+			target = (Elf_Addr)(defobj->relocbase + def->st_value);
+			reloc_jmpslot(where, target, defobj, obj,
+			    (const Elf_Rel *)rela);
+			break;
+		case R_LARCH_IRELATIVE:
+		case R_LARCH_NONE:
 			break;
 		default:
 			_rtld_error("Unknown relocation type %x in jmpslot",
@@ -176,6 +186,7 @@ reloc_jmpslots(Obj_Entry *obj, int flags, RtldLockState *lockstate)
 			return (-1);
 		}
 	}
+	obj->jmpslots_done = true;
 
 	return (0);
 }
@@ -294,7 +305,12 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 	const Elf_Sym *def;
 	SymCache *cache;
 	Elf_Addr *where, symval;
-	unsigned long symnum;
+	int r;
+
+	r = -1;
+	symval = 0;
+	def = NULL;
+	defobj = NULL;
 
 	/*
 	 * The dynamic loader may be called from a thread, we have
@@ -308,8 +324,60 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 
 	relalim = (const Elf_Rela *)((const char *)obj->rela + obj->relasize);
 	for (rela = obj->rela; rela < relalim; rela++) {
+		/*
+		 * First, resolve symbol for relocations which reference
+		 * symbols.
+		 */
+		switch (ELF_R_TYPE(rela->r_info)) {
+		case R_LARCH_64:
+		case R_LARCH_TLS_DTPMOD64:
+		case R_LARCH_TLS_DTPREL64:
+		case R_LARCH_TLS_TPREL64:
+			def = find_symdef(ELF_R_SYM(rela->r_info), obj,
+			    &defobj, flags, cache, lockstate);
+			if (def == NULL)
+				goto done;
+
+			/*
+			 * If symbol is IFUNC, only perform relocation when
+			 * the caller allowed it by passing SYMLOOK_IFUNC.
+			 * Skip the relocation otherwise.
+			 *
+			 * Also error out in case IFUNC relocations are
+			 * specified for TLS, which cannot be usefully
+			 * interpreted.
+			 */
+			if (ELF_ST_TYPE(def->st_info) == STT_GNU_IFUNC) {
+				switch (ELF_R_TYPE(rela->r_info)) {
+				case R_LARCH_64:
+					if ((flags & SYMLOOK_IFUNC) == 0) {
+						obj->non_plt_gnu_ifunc = true;
+						continue;
+					}
+					symval = (Elf_Addr)rtld_resolve_ifunc(
+					    defobj, def);
+					break;
+				case R_LARCH_TLS_DTPMOD64:
+				case R_LARCH_TLS_DTPREL64:
+				case R_LARCH_TLS_TPREL64:
+					_rtld_error("%s: IFUNC for TLS reloc",
+					    obj->path);
+					goto done;
+				}
+			} else {
+				if ((flags & SYMLOOK_IFUNC) != 0)
+					continue;
+				symval = (Elf_Addr)(defobj->relocbase +
+				    def->st_value);
+			}
+			break;
+		default:
+			if ((flags & SYMLOOK_IFUNC) != 0)
+				continue;
+			break;
+		}
+
 		where = (Elf_Addr *)(obj->relocbase + rela->r_offset);
-		symnum = ELF_R_SYM(rela->r_info);
 
 		switch (ELF_R_TYPE(rela->r_info)) {
 		case R_LARCH_JUMP_SLOT:
@@ -318,38 +386,9 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 		case R_LARCH_NONE:
 			break;
 		case R_LARCH_64:
-			def = find_symdef(symnum, obj, &defobj, flags, cache,
-			    lockstate);
-			if (def == NULL)
-				return (-1);
-
-			/*
-			 * If symbol is IFUNC, only perform relocation when
-			 * the caller allowed it by passing SYMLOOK_IFUNC.
-			 * Skip the relocation otherwise.
-			 */
-			if (ELF_ST_TYPE(def->st_info) == STT_GNU_IFUNC) {
-				if ((flags & SYMLOOK_IFUNC) == 0) {
-					obj->non_plt_gnu_ifunc = true;
-					continue;
-				}
-				symval = (Elf_Addr)rtld_resolve_ifunc(defobj,
-				    def);
-			} else {
-				if ((flags & SYMLOOK_IFUNC) != 0)
-					continue;
-				symval = (Elf_Addr)(defobj->relocbase +
-				    def->st_value);
-			}
-
 			*where = symval + rela->r_addend;
 			break;
 		case R_LARCH_TLS_DTPMOD64:
-			def = find_symdef(symnum, obj, &defobj, flags, cache,
-			    lockstate);
-			if (def == NULL)
-				return -1;
-
 			*where += (Elf_Addr)defobj->tlsindex;
 			break;
 		case R_LARCH_COPY:
@@ -362,41 +401,14 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 			if (!obj->mainprog) {
 				_rtld_error("%s: Unexpected R_LARCH_COPY "
 				    "relocation in shared library", obj->path);
-				return (-1);
+				goto done;
 			}
 			break;
 		case R_LARCH_TLS_DTPREL64:
-			def = find_symdef(symnum, obj, &defobj, flags, cache,
-			    lockstate);
-			if (def == NULL)
-				return (-1);
-			/*
-			 * We lazily allocate offsets for static TLS as we
-			 * see the first relocation that references the
-			 * TLS block. This allows us to support (small
-			 * amounts of) static TLS in dynamically loaded
-			 * modules. If we run out of space, we generate an
-			 * error.
-			 */
-			if (!defobj->tls_static) {
-				if (!allocate_tls_offset(
-				    __DECONST(Obj_Entry *, defobj))) {
-					_rtld_error(
-					    "%s: No space available for static "
-					    "Thread Local Storage", obj->path);
-					return (-1);
-				}
-			}
-
-			*where += (Elf_Addr)(def->st_value + rela->r_addend
-			    - TLS_DTV_OFFSET);
+			*where += (Elf_Addr)(def->st_value + rela->r_addend -
+			    TLS_DTV_OFFSET);
 			break;
 		case R_LARCH_TLS_TPREL64:
-			def = find_symdef(symnum, obj, &defobj, flags, cache,
-			    lockstate);
-			if (def == NULL)
-				return (-1);
-
 			/*
 			 * We lazily allocate offsets for static TLS as we
 			 * see the first relocation that references the
@@ -411,7 +423,7 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 					_rtld_error(
 					    "%s: No space available for static "
 					    "Thread Local Storage", obj->path);
-					return (-1);
+					goto done;
 				}
 			}
 
@@ -425,19 +437,26 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 			obj->irelative_nonplt = true;
 			break;
 		default:
-			rtld_printf("%s: Unhandled relocation %lu\n",
-			    obj->path, ELF_R_TYPE(rela->r_info));
-			return (-1);
+			_rtld_error(
+		    "%s: Unsupported relocation type %u in non-PLT relocations",
+			    obj->path, (unsigned int)ELF_R_TYPE(rela->r_info));
+			goto done;
 		}
 	}
-
-	return (0);
+	r = 0;
+done:
+	if (cache != NULL)
+		free(cache);
+	return (r);
 }
 
-void
-ifunc_init(Elf_Auxinfo *aux_info[__min_size(AT_COUNT)] __unused)
-{
+unsigned long elf_hwcap;
 
+void
+ifunc_init(Elf_Auxinfo *aux_info[__min_size(AT_COUNT)])
+{
+	if (aux_info[AT_HWCAP] != NULL)
+		elf_hwcap = aux_info[AT_HWCAP]->a_un.a_val;
 }
 
 void

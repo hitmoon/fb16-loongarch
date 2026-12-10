@@ -56,8 +56,11 @@ END(.rtld_start)
  * t1 = reloc offset
  */
 ENTRY(_rtld_bind_start)
-	/* Save the arguments, ra, and callee-saved registers */
-	addi.d	$sp, $sp, -(8 * 20)
+	/*
+	 * Save the arguments and ra.
+	 * We require 17 dwords, but the stack must be aligned to 16-bytes.
+	 */
+	addi.d	$sp, $sp, -(8 * 18)
 	st.d	$a0, $sp, (8 * 0)
 	st.d	$a1, $sp, (8 * 1)
 	st.d	$a2, $sp, (8 * 2)
@@ -67,16 +70,27 @@ ENTRY(_rtld_bind_start)
 	st.d	$a6, $sp, (8 * 6)
 	st.d	$a7, $sp, (8 * 7)
 	st.d	$ra, $sp, (8 * 8)
-	st.d	$fp, $sp, (8 * 9)
-	st.d	$s0, $sp, (8 * 10)
-	st.d	$s1, $sp, (8 * 11)
-	st.d	$s2, $sp, (8 * 12)
-	st.d	$s3, $sp, (8 * 13)
-	st.d	$s4, $sp, (8 * 14)
-	st.d	$s5, $sp, (8 * 15)
-	st.d	$s6, $sp, (8 * 16)
-	st.d	$s7, $sp, (8 * 17)
-	st.d	$s8, $sp, (8 * 18)
+
+#if defined(__loongarch_double_float)
+	/* Save any floating-point arguments */
+	fst.d	$fa0, $sp, (8 * 9)
+	fst.d	$fa1, $sp, (8 * 10)
+	fst.d	$fa2, $sp, (8 * 11)
+	fst.d	$fa3, $sp, (8 * 12)
+	fst.d	$fa4, $sp, (8 * 13)
+	fst.d	$fa5, $sp, (8 * 14)
+	fst.d	$fa6, $sp, (8 * 15)
+	fst.d	$fa7, $sp, (8 * 16)
+#elif defined(__loongarch_single_float)
+	fst.s	$fa0, $sp, (8 * 9)
+	fst.s	$fa1, $sp, (8 * 10)
+	fst.s	$fa2, $sp, (8 * 11)
+	fst.s	$fa3, $sp, (8 * 12)
+	fst.s	$fa4, $sp, (8 * 13)
+	fst.s	$fa5, $sp, (8 * 14)
+	fst.s	$fa6, $sp, (8 * 15)
+	fst.s	$fa7, $sp, (8 * 16)
+#endif
 
 	/* Reloc offset is 3x of the .got.plt offset */
 	slli.d	$a1, $t1, 1		/* Mult items by 2 */
@@ -92,7 +106,7 @@ ENTRY(_rtld_bind_start)
 	/* Backup the address to branch to */
 	move	$t0, $a0
 
-	/* Restore the arguments, ra, and callee-saved registers */
+	/* Restore the arguments and ra */
 	ld.d	$a0, $sp, (8 * 0)
 	ld.d	$a1, $sp, (8 * 1)
 	ld.d	$a2, $sp, (8 * 2)
@@ -102,18 +116,29 @@ ENTRY(_rtld_bind_start)
 	ld.d	$a6, $sp, (8 * 6)
 	ld.d	$a7, $sp, (8 * 7)
 	ld.d	$ra, $sp, (8 * 8)
-	ld.d	$fp, $sp, (8 * 9)
-	ld.d	$s0, $sp, (8 * 10)
-	ld.d	$s1, $sp, (8 * 11)
-	ld.d	$s2, $sp, (8 * 12)
-	ld.d	$s3, $sp, (8 * 13)
-	ld.d	$s4, $sp, (8 * 14)
-	ld.d	$s5, $sp, (8 * 15)
-	ld.d	$s6, $sp, (8 * 16)
-	ld.d	$s7, $sp, (8 * 17)
-	ld.d	$s8, $sp, (8 * 18)
 
-	addi.d	$sp, $sp, (8 * 20)
+#if defined(__loongarch_double_float)
+	/* Restore floating-point arguments */
+	fld.d	$fa0, $sp, (8 * 9)
+	fld.d	$fa1, $sp, (8 * 10)
+	fld.d	$fa2, $sp, (8 * 11)
+	fld.d	$fa3, $sp, (8 * 12)
+	fld.d	$fa4, $sp, (8 * 13)
+	fld.d	$fa5, $sp, (8 * 14)
+	fld.d	$fa6, $sp, (8 * 15)
+	fld.d	$fa7, $sp, (8 * 16)
+#elif defined(__loongarch_single_float)
+	fld.s	$fa0, $sp, (8 * 9)
+	fld.s	$fa1, $sp, (8 * 10)
+	fld.s	$fa2, $sp, (8 * 11)
+	fld.s	$fa3, $sp, (8 * 12)
+	fld.s	$fa4, $sp, (8 * 13)
+	fld.s	$fa5, $sp, (8 * 14)
+	fld.s	$fa6, $sp, (8 * 15)
+	fld.s	$fa7, $sp, (8 * 16)
+#endif
+
+	addi.d	$sp, $sp, (8 * 18)
 
 	/* Call into the correct function */
 	jr	$t0

@@ -39,8 +39,6 @@ struct Struct_Obj_Entry;
 #define	MD_OBJ_ENTRY_INIT(obj)
 #define	MD_OBJ_ENTRY_FINI(obj)
 
-uint64_t set_gp(struct Struct_Obj_Entry *obj);
-
 /* Return the address of the .dynamic section in the dynamic linker. */
 #define rtld_dynamic(obj)                                               \
 ({                                                                      \
@@ -62,8 +60,11 @@ Elf_Addr reloc_jmpslot(Elf_Addr *where, Elf_Addr target,
 #define call_init_pointer(obj, target)					\
 	(((InitArrFunc)(target))(main_argc, main_argv, environ));
 
+extern unsigned long elf_hwcap;
 #define	call_ifunc_resolver(ptr) \
-	(((Elf_Addr (*)(void))ptr)())
+	(((Elf_Addr (*)(unsigned long, unsigned long, unsigned long,	\
+	    unsigned long, unsigned long, unsigned long, unsigned long,	\
+	    unsigned long))ptr)(elf_hwcap, 0, 0, 0, 0, 0, 0, 0))
 
 /*
  * TLS
