@@ -129,6 +129,8 @@ typedef	uint64_t	pn_t;		/* page number */
 #define PTE_KERN (PTE_K | PTE_READABLE | PTE_WRITEABLE | PTE_CC | PTE_P | PTE_G)
 #define PTE_KERN_SUC (PTE_K | PTE_READABLE | PTE_WRITEABLE | \
 				PTE_SUC | PTE_P | PTE_G)
+#define PTE_KERN_WUC (PTE_K | PTE_READABLE | PTE_WRITEABLE | \
+				PTE_WUC | PTE_P | PTE_G)
 #define PTE_HI_MASK			0xffff000000000000ULL
 
 #define PTE_PROMOTE (PTE_V | PTE_D | PTE_G | PTE_U | PTE_SW_MANAGED | \
