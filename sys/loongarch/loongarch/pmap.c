@@ -1383,9 +1383,10 @@ pmap_kenter(vm_offset_t sva, vm_size_t size, vm_paddr_t pa, int mode)
 
 		pn = pa >> PAGE_PFN_SHIFT;
 		if (mode == VM_MEMATTR_DEVICE ||
-		    mode == VM_MEMATTR_UNCACHEABLE ||
-		    mode == VM_MEMATTR_WRITE_COMBINING)
+		    mode == VM_MEMATTR_UNCACHEABLE)
 			entry = PTE_KERN_SUC;
+		else if (mode == VM_MEMATTR_WRITE_COMBINING)
+			entry = PTE_KERN_WUC;
 		else
 			entry = PTE_KERN;
 		entry |= pn << L3_SHIFT;
