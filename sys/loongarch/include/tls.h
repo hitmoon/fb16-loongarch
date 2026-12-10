@@ -30,7 +30,7 @@
 
 #include <sys/_tls_variant_i.h>
 
-#define	TLS_DTV_OFFSET	0x800
+#define	TLS_DTV_OFFSET	0
 #define	TLS_TCB_ALIGN	16
 #define	TLS_TP_OFFSET	0
 
