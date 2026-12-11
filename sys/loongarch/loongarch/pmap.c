@@ -112,6 +112,7 @@
 #include <sys/bitstring.h>
 #include <sys/bus.h>
 #include <sys/cpuset.h>
+#include <sys/kdb.h>
 #include <sys/kernel.h>
 #include <sys/ktr.h>
 #include <sys/lock.h>
@@ -1339,6 +1340,137 @@ pmap_invalidate_all(pmap_t pmap)
 	}
 }
 #endif
+
+static void
+pmap_update_pde_invalidate(pmap_t pmap, vm_offset_t va, pd_entry_t newpde,
+    uint64_t gen)
+{
+	u_int cpuid;
+	uint32_t asid;
+
+	if (pmap == kernel_pmap) {
+		if ((newpde & PTE_HUGE) != 0) {
+			/*
+			 * Promotion or direct superpage entry: evict all G=1
+			 * entries so no 4KB STLB entry (including any V=0
+			 * negative entry cached from invalid_pmd_table) can
+			 * remain in STLB alongside the new 2MB MTLB entry.
+			 */
+			invtlb_all(INVTLB_CURRENT_GTRUE);
+		} else {
+			/*
+			 * Demotion (2MB->4KB or 1GB->2MB): invalidate the
+			 * superpage MTLB entry covering va.
+			 */
+			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, pmap_current_asid(),
+			    va);
+		}
+		return;
+	}
+
+	cpuid = PCPU_GET(cpuid);
+	if (!CPU_ISSET(cpuid, &pmap->pm_active))
+		return;
+
+	if (pmap_asid_valid(pmap, cpuid)) {
+		asid = pmap_get_asid(pmap, cpuid);
+		if ((newpde & PTE_HUGE) != 0) {
+			invtlb(INVTLB_GFALSE_AND_ASID, asid, 0);
+			if (gen > pmap->cpu_tlb_gen[cpuid])
+				pmap->cpu_tlb_gen[cpuid] = gen;
+		} else {
+			invtlb(INVTLB_ADDR_GFALSE_AND_ASID, asid, va);
+			if (pmap->cpu_tlb_gen[cpuid] + 1 == gen)
+				pmap->cpu_tlb_gen[cpuid] = gen;
+		}
+	}
+}
+
+#ifdef SMP
+struct la_pde_action {
+	pmap_t		pmap;
+	vm_offset_t	va;
+	pd_entry_t	*pde;
+	pd_entry_t	newpde;
+	uint64_t	gen;
+	u_int		store;
+};
+
+static struct la_pde_action la_pde_act[MAXCPU];
+
+static void
+pmap_update_pde_action(void *arg)
+{
+	struct la_pde_action *act = arg;
+
+	if (PCPU_GET(cpuid) == act->store) {
+		pmap_store(act->pde, act->newpde);
+		act->gen = (act->pmap != kernel_pmap) ?
+		    (atomic_fetchadd_64(&act->pmap->pm_tlb_gen, 1) + 1) : 0;
+		/*
+		 * subr_smp.c uses an unordered atomic_add_int on
+		 * smp_rv_waiters[2]; publish pde/pm_tlb_gen/act->gen before
+		 * releasing other CPUs into teardown.
+		 */
+		mb();
+	}
+}
+
+static void
+pmap_update_pde_teardown(void *arg)
+{
+	struct la_pde_action *act = arg;
+
+	mb();
+	pmap_update_pde_invalidate(act->pmap, act->va, act->newpde, act->gen);
+}
+#endif
+
+/*
+ * Atomically update a directory entry changing the page size across all CPUs
+ * inside an all-CPU quiescent rendezvous (interrupts disabled on every core).
+ * Because LoongArch searches STLB (4KB) and MTLB (2MB/1GB) in parallel,
+ * updating the PDE before shooting down stale translations -- or using a naive
+ * sentinel break-before-make that allows HW PTW to install V=0 4KB STLB
+ * entries -- creates a TLB multi-hit window across cores.
+ */
+static void
+pmap_update_pde(pmap_t pmap, vm_offset_t va, pd_entry_t *pde, pd_entry_t newpde)
+{
+	register_t intr;
+	uint64_t gen;
+
+#ifdef SMP
+	if (!kdb_active && !KERNEL_PANICKED() && smp_started && mp_ncpus > 1) {
+		struct la_pde_action *act;
+		u_int cpuid;
+
+		KASSERT((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0,
+		    ("pmap_update_pde: interrupts disabled"));
+		critical_enter();
+		cpuid = PCPU_GET(cpuid);
+		act = &la_pde_act[cpuid];
+		act->pmap = pmap;
+		act->va = va;
+		act->pde = pde;
+		act->newpde = newpde;
+		act->gen = 0;
+		act->store = cpuid;
+		smp_rendezvous_cpus(all_cpus, smp_no_rendezvous_barrier,
+		    pmap_update_pde_action, pmap_update_pde_teardown, act);
+		critical_exit();
+		return;
+	}
+#endif
+
+	intr = intr_disable();
+	pmap_store(pde, newpde);
+	gen = (pmap != kernel_pmap) ?
+	    (atomic_fetchadd_64(&pmap->pm_tlb_gen, 1) + 1) : 0;
+	mb();
+	pmap_update_pde_invalidate(pmap, va, newpde, gen);
+	intr_restore(intr);
+}
 
 /*
  *	Routine:	pmap_extract
@@ -3405,12 +3537,21 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 		 * write V = !NE, so a stale NE left by an earlier TLBSRCH
 		 * miss would make the new entry invalid.
 		 */
-		if (pmap == kernel_pmap)
-			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, pmap_current_asid(),
-			    ehi);
-		else
-			invtlb(INVTLB_ADDR_GFALSE_AND_ASID,
-			    pmap_get_asid(pmap, PCPU_GET(cpuid)), ehi);
+		vm_offset_t pair = va & ~((vm_offset_t)(PAGE_SIZE << 1) - 1);
+
+		if (pmap == kernel_pmap) {
+			uint32_t asid = pmap_current_asid();
+
+			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid, ehi);
+			if (pair != ehi)
+				invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid, pair);
+		} else {
+			uint32_t asid = pmap_get_asid(pmap, PCPU_GET(cpuid));
+
+			invtlb(INVTLB_ADDR_GFALSE_AND_ASID, asid, ehi);
+			if (pair != ehi)
+				invtlb(INVTLB_ADDR_GFALSE_AND_ASID, asid, pair);
+		}
 		__asm __volatile("csrrd %0, %1" : "=r"(idx) :
 		    "i"(LOONGARCH_CSR_TLBIDX));
 		idx = (idx & ~(CSR_TLBIDX_PS | CSR_TLBIDX_EHINV)) |
@@ -3653,14 +3794,12 @@ pmap_demote_l1(pmap_t pmap, pd_entry_t *l1, vm_offset_t va)
 	c_sync();
 
 	/*
-	 * And update the L1 entry.
-	 *
-	 * NB: flushing the TLB is the responsibility of the caller. Cached
-	 * translations are still "correct" for demoted mappings until some
-	 * subset of the demoted range is modified.
+	 * Atomically update the L1 entry and flush the 1GB MTLB entry across
+	 * all CPUs inside an all-CPU quiescent rendezvous so no core can hold
+	 * both 1GB and 2MB MTLB entries simultaneously.
 	 */
 	newl1 = ((l2phys >> PAGE_PFN_SHIFT) << L3_SHIFT);
-	pmap_store(l1, newl1);
+	pmap_update_pde(pmap, va & ~L1_OFFSET, l1, newl1);
 
 	counter_u64_add(pmap_l1_demotions, 1);
 	CTR2(KTR_PMAP, "pmap_demote_l1: success for va %#lx in pmap %p",
@@ -3776,18 +3915,15 @@ pmap_demote_l2_locked(pmap_t pmap, pd_entry_t *l2, vm_offset_t va,
 		reserve_pv_entries(pmap, Ln_ENTRIES - 1, lockp);
 
 	/*
-	 * Demote the mapping.  Unlike arm64, we cannot use break-before-
-	 * make here: LoongArch directory entries are bare physical
-	 * addresses with no valid bit, so writing the sentinel makes the
-	 * HW page walker descend into the sentinel page and fault.  If
-	 * the faulting address is a kernel mapping whose pmap lock we
-	 * already hold, that fault deadlocks.  Instead, atomically replace
-	 * the L2 entry and invalidate the stale superpage TLB afterwards.
-	 * The new L3 table was fully populated above, so any concurrent
-	 * walker observes a correct 4KB mapping once it reloads the L2.
+	 * Demote the mapping inside an all-CPU quiescent rendezvous.  On
+	 * LoongArch, directory entries are bare physical addresses with no
+	 * valid bit (so sentinel break-before-make would fault inside
+	 * PMAP_LOCK(kernel_pmap) and cache V=0 4KB STLB entries), and STLB
+	 * (4KB) + MTLB (2MB) are searched in parallel (so updating the L2
+	 * before remote invtlb creates a multi-hit window).  Parking all
+	 * cores via smp_rendezvous_cpus() avoids both hazards.
 	 */
-	pmap_store(l2, newl2);
-	pmap_invalidate_page(pmap, va & ~L2_OFFSET);
+	pmap_update_pde(pmap, va & ~L2_OFFSET, l2, newl2);
 
 	/*
 	 * Demote the PV entry.
@@ -3924,13 +4060,10 @@ pmap_promote_l2(pmap_t pmap, pd_entry_t *l2, vm_offset_t va, vm_page_t ml3,
 	}
 	newl2 |= PTE_HUGE;
 
-	pmap_store(l2, newl2);
+	pmap_update_pde(pmap, va & ~L2_OFFSET, l2, newl2);
 	KASSERT((pmap_pmd_entry(l2) & PTE_HUGE) != 0,
 		("pmap_promote_l2: promoted L2 leaf missing PTE_HUGE, "
 		"va %#lx l2e %#lx", va, pmap_pmd_entry(l2)));
-
-	pmap_invalidate_range(pmap, va & ~L2_OFFSET,
-	    (va & ~L2_OFFSET) + L2_SIZE);
 
 	atomic_add_long(&pmap_l2_promotions, 1);
 	CTR2(KTR_PMAP, "pmap_promote_l2: success for va %#lx in pmap %p", va,
@@ -4458,8 +4591,7 @@ pmap_enter_l2(pmap_t pmap, vm_offset_t va, pd_entry_t new_l2, u_int flags,
 	}
 	new_l2 |= PTE_HUGE;
 
-	pmap_store(l2, new_l2);
-	pmap_invalidate_page(pmap, va);
+	pmap_update_pde(pmap, va & ~L2_OFFSET, l2, new_l2);
 
 	atomic_add_long(&pmap_l2_mappings, 1);
 	CTR2(KTR_PMAP, "pmap_enter_l2: success for va %#lx in pmap %p",
