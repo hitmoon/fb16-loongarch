@@ -380,6 +380,8 @@ cpu_set_upcall(struct thread *td, void (*entry)(void *), void *arg,
 	tf->tf_sp = STACKALIGN((uintptr_t)stack->ss_sp + stack->ss_size);
 	tf->tf_era = (register_t)entry;
 	tf->tf_a[0] = (register_t)arg;
+	tf->tf_fp = 0;
+	tf->tf_ra = 0;
 
 	return (0);
 }
