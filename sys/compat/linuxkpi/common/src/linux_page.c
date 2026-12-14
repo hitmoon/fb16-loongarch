@@ -386,7 +386,8 @@ vmmap_remove(void *addr)
 	return (vmmap);
 }
 
-#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || defined(__riscv)
+#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || \
+    defined(__riscv) || defined(__loongarch__)
 void *
 _ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr)
 {
@@ -409,7 +410,8 @@ iounmap(void *addr)
 	vmmap = vmmap_remove(addr);
 	if (vmmap == NULL)
 		return;
-#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || defined(__riscv)
+#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || \
+    defined(__riscv) || defined(__loongarch__)
 	pmap_unmapdev(addr, vmmap->vm_size);
 #endif
 	kfree(vmmap);
