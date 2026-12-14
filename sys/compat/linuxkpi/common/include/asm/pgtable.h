@@ -87,6 +87,14 @@ typedef struct page *pgtable_t;
  */
 #define	PMD_SHIFT	L2_SHIFT
 
+#elif defined(__loongarch__)
+
+/*
+ * On FreeBSD/loongarch, 4-level page tables map PMD to L2_SHIFT (21 for 4K
+ * pages, 25 for 16K pages).
+ */
+#define	PMD_SHIFT	L2_SHIFT
+
 #endif
 
 #endif	/* _LINUXKPI_ASM_PGTABLE_H_ */

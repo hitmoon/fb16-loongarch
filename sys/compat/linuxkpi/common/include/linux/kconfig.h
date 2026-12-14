@@ -102,6 +102,10 @@
 #define	CONFIG_PGTABLE_LEVELS	2
 #endif
 
+#elif defined(__loongarch__)
+
+#define	CONFIG_PGTABLE_LEVELS	4
+
 #endif
 
 #endif /* _LINUXKPI_LINUX_KCONFIG_H_ */

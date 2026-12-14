@@ -400,7 +400,8 @@ iowrite32be(uint32_t v, volatile void *addr)
 #define	_outb(data, port) outb((data), (port))
 #endif
 
-#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || defined(__riscv)
+#if defined(__amd64__) || defined(__powerpc__) || defined(__aarch64__) || \
+    defined(__riscv) || defined(__loongarch__)
 void *_ioremap_attr(vm_paddr_t phys_addr, unsigned long size, int attr);
 #else
 static __inline void *

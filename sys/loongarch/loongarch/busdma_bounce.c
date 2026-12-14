@@ -217,6 +217,25 @@ out:
 	return (error);
 }
 
+static bool
+bounce_bus_dma_id_mapped(bus_dma_tag_t dmat, vm_paddr_t buf, bus_size_t buflen)
+{
+
+	/* Non-coherent DMA requires bus_dmamap_sync() cache maintenance. */
+	if ((dmat->bounce_flags & BF_COHERENT) == 0)
+		return (false);
+	if ((dmat->bounce_flags & BF_COULD_BOUNCE) == 0)
+		return (true);
+	if (!vm_addr_align_ok(buf, dmat->common.alignment))
+		return (false);
+	if (buflen > 0 && dmat->common.lowaddr < dmat->common.highaddr &&
+	    buf <= dmat->common.highaddr &&
+	    buf + buflen - 1 > dmat->common.lowaddr)
+		return (false);
+
+	return (true);
+}
+
 static bus_dmamap_t
 alloc_dmamap(bus_dma_tag_t dmat, int flags)
 {
@@ -937,6 +956,7 @@ bounce_bus_dmamap_sync(bus_dma_tag_t dmat, bus_dmamap_t map,
 struct bus_dma_impl bus_dma_bounce_impl = {
 	.tag_create = bounce_bus_dma_tag_create,
 	.tag_destroy = bounce_bus_dma_tag_destroy,
+	.id_mapped = bounce_bus_dma_id_mapped,
 	.map_create = bounce_bus_dmamap_create,
 	.map_destroy = bounce_bus_dmamap_destroy,
 	.mem_alloc = bounce_bus_dmamem_alloc,
