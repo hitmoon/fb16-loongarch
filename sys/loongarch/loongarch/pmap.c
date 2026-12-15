@@ -2715,7 +2715,6 @@ pmap_remove_l3(pmap_t pmap, pt_entry_t *l3, vm_offset_t va,
     pd_entry_t l2e, struct spglist *free, struct rwlock **lockp,
     bool invalidate)
 {
-	struct md_page *pvh;
 	pt_entry_t old_l3;
 	vm_page_t m;
 
@@ -2744,11 +2743,9 @@ pmap_remove_l3(pmap_t pmap, pt_entry_t *l3, vm_offset_t va,
 		CHANGE_PV_LIST_LOCK_TO_VM_PAGE(lockp, m);
 		pmap_pvh_free(&m->md, pmap, va);
 		if (TAILQ_EMPTY(&m->md.pv_list) &&
-		    (m->flags & PG_FICTITIOUS) == 0) {
-			pvh = pa_to_pvh(VM_PAGE_TO_PHYS(m));
-			if (TAILQ_EMPTY(&pvh->pv_list))
-				vm_page_aflag_clear(m, PGA_WRITEABLE);
-		}
+		    ((m->flags & PG_FICTITIOUS) != 0 ||
+		    TAILQ_EMPTY(&pa_to_pvh(VM_PAGE_TO_PHYS(m))->pv_list)))
+			vm_page_aflag_clear(m, PGA_WRITEABLE);
 	}
 
 	return (pmap_unuse_pt(pmap, va, l2e, free));
@@ -4780,11 +4777,10 @@ pmap_remove_pages_pv(pmap_t pmap, vm_page_t m, pv_entry_t pv,
 		TAILQ_REMOVE(&m->md.pv_list, pv, pv_next);
 		m->md.pv_gen++;
 		if (TAILQ_EMPTY(&m->md.pv_list) &&
-		    (m->a.flags & PGA_WRITEABLE) != 0) {
-			pvh = pa_to_pvh(m->phys_addr);
-			if (TAILQ_EMPTY(&pvh->pv_list))
-				vm_page_aflag_clear(m, PGA_WRITEABLE);
-		}
+		    (m->a.flags & PGA_WRITEABLE) != 0 &&
+		    ((m->flags & PG_FICTITIOUS) != 0 ||
+		    TAILQ_EMPTY(&pa_to_pvh(m->phys_addr)->pv_list)))
+			vm_page_aflag_clear(m, PGA_WRITEABLE);
 	}
 }
 
