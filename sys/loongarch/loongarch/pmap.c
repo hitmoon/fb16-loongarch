@@ -1001,10 +1001,13 @@ pmap_bootstrap(vm_offset_t pgd, vm_paddr_t kernstart, vm_size_t kernlen)
 	alloc_pages(msgbufpv, round_page(msgbufsize) / PAGE_SIZE);
 	msgbufp = (void *)msgbufpv;
 
+	physmem_exclude_region(kernstart,
+	    pmap_early_vtophys(l1, freemempos) - kernstart, EXFLAG_NOALLOC);
+
 	virtual_avail = KERNBASE + LA_KMOD_VA_SKIP;
 
 	/* clear 2M mappings after kernel image setup by locore */
-	for (va = roundup2(KERNBASE + kernlen, L2_SIZE);
+	for (va = roundup2(freemempos, L2_SIZE);
 			va < virtual_avail; va += L2_SIZE) {
 		pd_entry_t *l2 = pmap_l2(kernel_pmap, va);
 		if (l2 != NULL && (pmap_pmd_entry(l2) & PTE_HUGE) != 0)
@@ -1013,9 +1016,6 @@ pmap_bootstrap(vm_offset_t pgd, vm_paddr_t kernstart, vm_size_t kernlen)
 
 	virtual_end = VM_MAX_KERNEL_ADDRESS - PMAP_MAPDEV_EARLY_SIZE;
 	kernel_vm_end = virtual_avail;
-
-	physmem_exclude_region(kernstart,
-	    pmap_early_vtophys(l1, freemempos) - kernstart, EXFLAG_NOALLOC);
 
 	/* Initialize pv chunk mutex early -- UMA (uma_startup1) runs before
 	 * pmap_init() and may trigger pmap_enter/pmap_kenter which need
