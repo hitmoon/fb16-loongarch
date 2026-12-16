@@ -77,12 +77,12 @@ db_stack_trace_cmd(struct thread *td, struct unwind_state *frame, int count)
 				break;
 			}
 
-			exccode = (tf->tf_estat & CSR_ESTAT_EXC) >>
-			    CSR_ESTAT_EXC_SHIFT;
-			if (exccode == EXCCODE_RSV) {
+			exccode = (tf->tf_estat & LA_CSR_ESTAT_ECODE_MASK) >>
+			    LA_CSR_ESTAT_ECODE_SHIFT;
+			if (exccode == ECODE_INT) {
 				db_printf("--- interrupt %ld\n",
-				    (tf->tf_estat & CSR_ESTAT_IS));
-			} else if (exccode == EXCCODE_SYS) {
+				    (tf->tf_estat & LA_CSR_ESTAT_IS_MASK));
+			} else if (exccode == ECODE_SYS) {
 				db_printf("--- syscall");
 				db_decode_syscall(td, td->td_sa.code);
 				db_printf("\n");

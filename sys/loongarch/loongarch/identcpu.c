@@ -52,8 +52,8 @@ struct marchid_entry {
 	const char	*march_name;
 };
 
-#define MARCHID_LA32 CPUCFG1_ISGR32
-#define MARCHID_LA64 CPUCFG1_ISGR64
+#define MARCHID_LA32 CCFG1_LA32
+#define MARCHID_LA64 CCFG1_LA64
 #define	MARCHID_END	{ -1ul, NULL }
 
 #define MVENDORID_UNIMPL 0
@@ -88,95 +88,95 @@ static void cpu_probe_common(struct cpuinfo_loongarch *c)
 
 	c->hwcap = HWCAP_LOONGARCH_CPUCFG;
 
-	config = read_cpucfg(LOONGARCH_CPUCFG1);
-	if (config & CPUCFG1_UAL) {
+	config = read_cpucfg(CPUCFG1);
+	if (config & CCFG1_UAL) {
 		c->options |= LOONGARCH_CPU_UAL;
 		c->hwcap |= HWCAP_LOONGARCH_UAL;
 	}
-	if (config & CPUCFG1_CRC32) {
+	if (config & CCFG1_CRC) {
 		c->options |= LOONGARCH_CPU_CRC32;
 		c->hwcap |= HWCAP_LOONGARCH_CRC32;
 	}
 
-	config = read_cpucfg(LOONGARCH_CPUCFG2);
-	if (config & CPUCFG2_LAM) {
+	config = read_cpucfg(CPUCFG2);
+	if (config & CCFG2_LAM) {
 		c->options |= LOONGARCH_CPU_LAM;
 		c->hwcap |= HWCAP_LOONGARCH_LAM;
 	}
-	if (config & CPUCFG2_FP) {
+	if (config & CCFG2_FP) {
 		c->options |= LOONGARCH_CPU_FPU;
 		c->hwcap |= HWCAP_LOONGARCH_FPU;
 	}
-	if (config & CPUCFG2_LSX) {
+	if (config & CCFG2_LSX) {
 		c->options |= LOONGARCH_CPU_LSX;
 		c->hwcap |= HWCAP_LOONGARCH_LSX;
 	}
-	if (config & CPUCFG2_LASX) {
+	if (config & CCFG2_LASX) {
 		c->options |= LOONGARCH_CPU_LASX;
 		c->hwcap |= HWCAP_LOONGARCH_LASX;
 	}
-	if (config & CPUCFG2_COMPLEX) {
+	if (config & CCFG2_COMPLEX) {
 		c->options |= LOONGARCH_CPU_COMPLEX;
 		c->hwcap |= HWCAP_LOONGARCH_COMPLEX;
 	}
-	if (config & CPUCFG2_CRYPTO) {
+	if (config & CCFG2_CRYPTO) {
 		c->options |= LOONGARCH_CPU_CRYPTO;
 		c->hwcap |= HWCAP_LOONGARCH_CRYPTO;
 	}
-	if (config & CPUCFG2_PTW) {
+	if (config & CCFG2_HPTW) {
 		c->options |= LOONGARCH_CPU_PTW;
 		c->hwcap |= HWCAP_LOONGARCH_PTW;
 	}
-	if (config & CPUCFG2_LVZP) {
+	if (config & CCFG2_LVZ) {
 		c->options |= LOONGARCH_CPU_LVZ;
 		c->hwcap |= HWCAP_LOONGARCH_LVZ;
 	}
-	if (config & CPUCFG2_LAMCAS)
+	if (config & CCFG2_LAMCAS)
 		c->options |= LOONGARCH_CPU_LAMCAS;
 #ifdef CONFIG_CPU_HAS_LBT
-	if (config & CPUCFG2_X86BT) {
+	if (config & CCFG2_LBT_X86) {
 		c->options |= LOONGARCH_CPU_LBT_X86;
 		c->hwcap |= HWCAP_LOONGARCH_LBT_X86;
 	}
-	if (config & CPUCFG2_ARMBT) {
+	if (config & CCFG2_LBT_ARM) {
 		c->options |= LOONGARCH_CPU_LBT_ARM;
 		c->hwcap |= HWCAP_LOONGARCH_LBT_ARM;
 	}
-	if (config & CPUCFG2_MIPSBT) {
+	if (config & CCFG2_LBT_MIPS) {
 		c->options |= LOONGARCH_CPU_LBT_MIPS;
 		c->hwcap |= HWCAP_LOONGARCH_LBT_MIPS;
 	}
 #endif
 
-	config = read_cpucfg(LOONGARCH_CPUCFG6);
-	if (config & CPUCFG6_PMP)
+	config = read_cpucfg(CPUCFG6);
+	if (config & CCFG6_PMP)
 		c->options |= LOONGARCH_CPU_PMP;
 
-	config = iocsr_read32(LOONGARCH_IOCSR_FEATURES);
-	if (config & IOCSRF_CSRIPI)
+	config = la_iocsr_read32(LA_IOCSR_FEATURES);
+	if (config & LA_IOCSRF_CSRIPI)
 		c->options |= LOONGARCH_CPU_CSRIPI;
-	if (config & IOCSRF_EXTIOI)
+	if (config & LA_IOCSRF_EXTIOI)
 		c->options |= LOONGARCH_CPU_EXTIOI;
-	if (config & IOCSRF_FREQSCALE)
+	if (config & LA_IOCSRF_FREQSCALE)
 		c->options |= LOONGARCH_CPU_SCALEFREQ;
-	if (config & IOCSRF_FLATMODE)
+	if (config & LA_IOCSRF_FLATMODE)
 		c->options |= LOONGARCH_CPU_FLATMODE;
-	if (config & IOCSRF_EIODECODE)
+	if (config & LA_IOCSRF_EIODECODE)
 		c->options |= LOONGARCH_CPU_EIODECODE;
-	if (config & IOCSRF_VM)
+	if (config & LA_IOCSRF_VM)
 		c->options |= LOONGARCH_CPU_HYPERVISOR;
 
-	config = csr_read32(LOONGARCH_CSR_ASID);
-	config = (config & CSR_ASID_BIT) >> CSR_ASID_BIT_SHIFT;
+	config = la_csr_read32(LA_CSR_ASID);
+	config = (config & LA_CSR_ASID_BITS) >> LA_CSR_ASID_BITS_SHIFT;
 	asid_mask = _GENMASK(config - 1, 0);
 	c->asid_mask = asid_mask;
 
-	config = read_csr_prcfg1();
-	c->ksave_mask = _GENMASK((config & CSR_CONF1_KSNUM) - 1, 0);
-	c->ksave_mask &= ~(EXC_KSAVE_MASK | PERCPU_KSAVE_MASK | (1U << 5));
+	config = la_csr_read64(LA_CSR_PRCFG1);
+	c->ksave_mask = _GENMASK((config & LA_CSR_PRCFG1_SAVENUM_MASK) - 1, 0);
+	c->ksave_mask &= ~(EXP_KSAVE_MASK | PERCPU_BASE_KSAVE_MASK | (1U << 5));
 
-	config = read_csr_prcfg3();
-	switch (config & CSR_CONF3_TLBTYPE) {
+	config = la_csr_read64(LA_CSR_PRCFG3);
+	switch (config & LA_CSR_PRCFG3_TLBTYPE) {
 		case 0:
 			c->tlbsizemtlb = 0;
 			c->tlbsizestlbsets = 0;
@@ -185,8 +185,8 @@ static void cpu_probe_common(struct cpuinfo_loongarch *c)
 			break;
 		case 1:
 			c->tlbsizemtlb =
-			    ((config & CSR_CONF3_MTLBSIZE) >>
-			    CSR_CONF3_MTLBSIZE_SHIFT) + 1;
+			    ((config & LA_CSR_PRCFG3_MTLBSIZE) >>
+			    LA_CSR_PRCFG3_MTLBSIZE_SHIFT) + 1;
 			c->tlbsizestlbsets = 0;
 			c->tlbsizestlbways = 0;
 			c->tlbsize = c->tlbsizemtlb +
@@ -194,14 +194,14 @@ static void cpu_probe_common(struct cpuinfo_loongarch *c)
 			break;
 		case 2:
 			c->tlbsizemtlb =
-			    ((config & CSR_CONF3_MTLBSIZE) >>
-			    CSR_CONF3_MTLBSIZE_SHIFT) + 1;
+			    ((config & LA_CSR_PRCFG3_MTLBSIZE) >>
+			    LA_CSR_PRCFG3_MTLBSIZE_SHIFT) + 1;
 			c->tlbsizestlbsets = 1 <<
-			    ((config & CSR_CONF3_STLBIDX) >>
-			    CSR_CONF3_STLBIDX_SHIFT);
+			    ((config & LA_CSR_PRCFG3_STLBSETS) >>
+			    LA_CSR_PRCFG3_STLBSETS_SHIFT);
 			c->tlbsizestlbways =
-			    ((config & CSR_CONF3_STLBWAYS) >>
-			    CSR_CONF3_STLBWAYS_SHIFT) + 1;
+			    ((config & LA_CSR_PRCFG3_STLBWAYS) >>
+			    LA_CSR_PRCFG3_STLBWAYS_SHIFT) + 1;
 			c->tlbsize = c->tlbsizemtlb +
 			    c->tlbsizestlbsets * c->tlbsizestlbways;
 			break;
@@ -276,8 +276,8 @@ identify_cpu(u_int cpu)
 {
 	struct cpu_desc *desc = &cpu_desc[cpu];
 
-	desc->cpuinfo.processor_id = read_cpucfg(LOONGARCH_CPUCFG0);
-	desc->cpuinfo.arch = read_cpucfg(LOONGARCH_CPUCFG1);
+	desc->cpuinfo.processor_id = read_cpucfg(CPUCFG0);
+	desc->cpuinfo.arch = read_cpucfg(CPUCFG1);
 
 	identify_cpu_ids(desc);
 	identify_cpu_features(cpu, desc);

@@ -56,9 +56,9 @@ END(dtrace_membar_consumer)
  */
 ENTRY(dtrace_interrupt_disable)
 	li.d	$a0, 1
-	li.d	$t0, CSR_CRMD_IE
-	csrxchg	$a0, $t0, LOONGARCH_CSR_CRMD
-	andi	$a0, $a0, CSR_CRMD_IE
+	li.d	$t0, LA_CSR_CRMD_IE
+	csrxchg	$a0, $t0, LA_CSR_CRMD
+	andi	$a0, $a0, LA_CSR_CRMD_IE
 	jr	$ra
 END(dtrace_interrupt_disable)
 
@@ -67,8 +67,8 @@ END(dtrace_interrupt_disable)
  */
 ENTRY(dtrace_interrupt_enable)
 	ori	$a0, $a0, 1
-	li.d	$t0, CSR_CRMD_IE
-	csrxchg	$a0, $t0, LOONGARCH_CSR_CRMD
+	li.d	$t0, LA_CSR_CRMD_IE
+	csrxchg	$a0, $t0, LA_CSR_CRMD
 	jr	$ra
 END(dtrace_interrupt_enable)
 

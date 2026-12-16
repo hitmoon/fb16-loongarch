@@ -7,8 +7,8 @@
  * serving as the root PIC in the INTRNG interrupt framework.
  *
  * The CPUINTC manages 14 internal interrupt lines via CSR registers:
- *   - CSR_ECFG (0x4): Exception Config — 14-bit interrupt mask
- *   - CSR_ESTAT (0x5): Exception Status — 14-bit pending status
+ *   - LA_CSR_ECFG (0x4): Exception Config — 14-bit interrupt mask
+ *   - LA_CSR_ESTAT (0x5): Exception Status — 14-bit pending status
  *
  * Hardware interrupt vector layout:
  *   0: SWI0, 1: SWI1, 2-9: HWI0-7, 10: PCOV, 11: Timer, 12: IPI
@@ -126,9 +126,9 @@ cpuic_attach(device_t dev)
 	sc->dev = dev;
 
 	/* Mask all interrupts — clear stale firmware IM bits in ECFG. */
-	ecfg = csr_read32(LOONGARCH_CSR_ECFG);
-	ecfg &= ~CSR_ECFG_IM;
-	csr_write32(ecfg, LOONGARCH_CSR_ECFG);
+	ecfg = la_csr_read32(LA_CSR_ECFG);
+	ecfg &= ~LA_CSR_ECFG_LIE_MASK;
+	la_csr_write32(ecfg, LA_CSR_ECFG);
 
 	name = device_get_nameunit(dev);
 	/*
@@ -182,9 +182,9 @@ cpuic_disable_intr(device_t dev, struct intr_irqsrc *isrc)
 	if (irq >= INTC_NIRQS)
 		panic("%s: Unsupported IRQ %u", __func__, irq);
 
-	val = csr_read32(LOONGARCH_CSR_ECFG);
-	val &= ~ECFGF(irq);
-	csr_write32(val, LOONGARCH_CSR_ECFG);
+	val = la_csr_read32(LA_CSR_ECFG);
+	val &= ~LA_ECFG_LIE(irq);
+	la_csr_write32(val, LA_CSR_ECFG);
 }
 
 static void
@@ -197,9 +197,9 @@ cpuic_enable_intr(device_t dev, struct intr_irqsrc *isrc)
 	if (irq >= INTC_NIRQS)
 		panic("%s: Unsupported IRQ %u", __func__, irq);
 
-	val = csr_read32(LOONGARCH_CSR_ECFG);
-	val |= ECFGF(irq);
-	csr_write32(val, LOONGARCH_CSR_ECFG);
+	val = la_csr_read32(LA_CSR_ECFG);
+	val |= LA_ECFG_LIE(irq);
+	la_csr_write32(val, LA_CSR_ECFG);
 }
 
 static int
@@ -297,8 +297,8 @@ cpuic_intr(void *arg)
 	td = curthread;
 	frame = td->td_intr_frame;
 
-	estatus = csr_read32(LOONGARCH_CSR_ESTAT);
-	is = estatus & CSR_ESTAT_IS;
+	estatus = la_csr_read32(LA_CSR_ESTAT);
+	is = estatus & LA_CSR_ESTAT_IS_MASK;
 
 #ifdef SMP
 	if ((is & (1U << IRQ_IPI)) != 0) {

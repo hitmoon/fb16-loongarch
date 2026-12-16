@@ -74,7 +74,7 @@
 #include <ddb/db_sym.h>
 #endif
 
-#define EXC_CODE(estat) ((estat & CSR_ESTAT_EXC) >> CSR_ESTAT_EXC_SHIFT)
+#define EXC_CODE(estat) ((estat & LA_CSR_ESTAT_ECODE_MASK) >> LA_CSR_ESTAT_ECODE_SHIFT)
 
 int (*dtrace_invop_jump_addr)(struct trapframe *);
 
@@ -268,11 +268,11 @@ page_fault_handler(struct trapframe *frame, int usermode)
 
 	va = trunc_page(evaddr);
 
-	if (EXC_CODE(frame->tf_estat) == EXCCODE_TLBS ||
-	    EXC_CODE(frame->tf_estat) == EXCCODE_TLBM) {
+	if (EXC_CODE(frame->tf_estat) == ECODE_PIS ||
+	    EXC_CODE(frame->tf_estat) == ECODE_PME) {
 		ftype = VM_PROT_WRITE;
-	} else if (EXC_CODE(frame->tf_estat) == EXCCODE_TLBI ||
-	    EXC_CODE(frame->tf_estat) == EXCCODE_TLBNX) {
+	} else if (EXC_CODE(frame->tf_estat) == ECODE_PIF ||
+	    EXC_CODE(frame->tf_estat) == ECODE_PNX) {
 		ftype = VM_PROT_EXECUTE;
 	} else {
 		ftype = VM_PROT_READ;
@@ -303,9 +303,9 @@ done:
 
 fatal:
 	if (usermode) {
-		frame->tf_crmd = csr_read64(LOONGARCH_CSR_CRMD);
-		frame->tf_euen = csr_read64(LOONGARCH_CSR_EUEN);
-		frame->tf_ecfg = csr_read64(LOONGARCH_CSR_ECFG);
+		frame->tf_crmd = la_csr_read64(LA_CSR_CRMD);
+		frame->tf_euen = la_csr_read64(LA_CSR_EUEN);
+		frame->tf_ecfg = la_csr_read64(LA_CSR_ECFG);
 	}
 	dump_regs(frame);
 #ifdef KDB
@@ -328,7 +328,7 @@ do_trap_supervisor(struct trapframe *frame)
 	/* Ensure we came from supervisor mode, interrupts disabled */
 	exception = EXC_CODE(frame->tf_estat);
 
-	if (EXC_CODE(frame->tf_estat) == EXCCODE_RSV) {
+	if (EXC_CODE(frame->tf_estat) == ECODE_INT) {
 		/* Interrupt */
 		intr_irq_handler(frame, INTR_ROOT_IRQ);
 		return;
@@ -347,28 +347,28 @@ do_trap_supervisor(struct trapframe *frame)
 #endif
 
 	switch (exception) {
-	case EXCCODE_ADE:
+	case ECODE_ADE:
 		dump_regs(frame);
 		panic("Memory access exception at 0x%016lx\n", frame->tf_era);
 		break;
-	case EXCCODE_ALE:
+	case ECODE_ALE:
 		dump_regs(frame);
 		panic("Misaligned address exception at %#016lx: %#016lx\n",
 		    frame->tf_era, frame->tf_badvaddr);
 		break;
-	case EXCCODE_TLBL:
-	case EXCCODE_TLBS:
-	case EXCCODE_TLBI:
-	case EXCCODE_TLBM:
-	case EXCCODE_TLBNR:
-	case EXCCODE_TLBNX:
-	case EXCCODE_TLBPE:
+	case ECODE_PIL:
+	case ECODE_PIS:
+	case ECODE_PIF:
+	case ECODE_PME:
+	case ECODE_PNR:
+	case ECODE_PNX:
+	case ECODE_PPI:
 		if (curthread->td_md.md_spinlock_count == 0 &&
-			(frame->tf_prmd & CSR_PRMD_PIE) != 0)
+			(frame->tf_prmd & LA_CSR_PRMD_PIE) != 0)
 			intr_enable();
 		page_fault_handler(frame, 0);
 		break;
-	case EXCCODE_BP:
+	case ECODE_BRK:
 #ifdef KDTRACE_HOOKS
 		if (dtrace_invop_jump_addr != NULL &&
 		    dtrace_invop_jump_addr(frame) == 0)
@@ -381,7 +381,7 @@ do_trap_supervisor(struct trapframe *frame)
 		panic("No debugger in kernel.\n");
 #endif
 		break;
-	case EXCCODE_WATCH: {
+	case ECODE_WPE: {
 		int watch_code;
 
 		watch_code = la_watch_kern_handler(frame);
@@ -395,15 +395,15 @@ do_trap_supervisor(struct trapframe *frame)
 #endif
 		break;
 	}
-	case EXCCODE_INE:
+	case ECODE_INE:
 		dump_regs(frame);
 		panic("Illegal instruction at 0x%016lx\n", frame->tf_era);
 		break;
-	case EXCCODE_FPDIS:
+	case ECODE_FPD:
 		dump_regs(frame);
 		panic("FPU disabled in kernel at 0x%016lx\n", frame->tf_era);
 		break;
-	case EXCCODE_FPE:
+	case ECODE_FPE:
 		dump_regs(frame);
 		panic("FPU exception in kernel at 0x%016lx\n", frame->tf_era);
 		break;
@@ -442,7 +442,7 @@ do_trap_user(struct trapframe *frame)
 
 	/* Ensure we came from usermode, interrupts disabled */
 	exception = EXC_CODE(frame->tf_estat);
-	if (EXC_CODE(frame->tf_estat) == EXCCODE_RSV) {
+	if (EXC_CODE(frame->tf_estat) == ECODE_INT) {
 		/* Interrupt */
 		intr_irq_handler(frame, INTR_ROOT_IRQ);
 		return;
@@ -458,7 +458,7 @@ do_trap_user(struct trapframe *frame)
 	 * and never services IPI_RENDEZVOUS) and lets stale TLBs persist
 	 * during the syscall (buffer-cache corruption).  Mirrors arm64
 	 * do_el0_sync(), which calls intr_enable() before the exception
-	 * switch.  Interrupts (EXCCODE_RSV, handled above) keep IE=0 until
+	 * switch.  Interrupts (ECODE_INT, handled above) keep IE=0 until
 	 * EOI and are unaffected.
 	 */
 	intr_enable();
@@ -467,17 +467,17 @@ do_trap_user(struct trapframe *frame)
 	    exception, frame->tf_era, frame->tf_badvaddr);
 
 	switch (exception) {
-	case EXCCODE_ADE:
+	case ECODE_ADE:
 		call_trapsignal(td, SIGBUS, BUS_ADRERR, (void *)frame->tf_badvaddr,
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_ALE:
+	case ECODE_ALE:
 		call_trapsignal(td, SIGBUS, BUS_ADRALN, (void *)frame->tf_badvaddr,
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_BCE:
+	case ECODE_BCE:
 		/*
 		 * Bounds Check Error: raised by the asrtle/asrtgt and bounded
 		 * load/store (ldle/ldgt/stle/stgt/...) instructions.
@@ -489,31 +489,31 @@ do_trap_user(struct trapframe *frame)
 		    (void *)frame->tf_badvaddr, exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_TLBL:
-	case EXCCODE_TLBS:
-	case EXCCODE_TLBI:
-	case EXCCODE_TLBM:
-	case EXCCODE_TLBNR:
-	case EXCCODE_TLBNX:
-	case EXCCODE_TLBPE:
+	case ECODE_PIL:
+	case ECODE_PIS:
+	case ECODE_PIF:
+	case ECODE_PME:
+	case ECODE_PNR:
+	case ECODE_PNX:
+	case ECODE_PPI:
 		page_fault_handler(frame, 1);
 		break;
-	case EXCCODE_SYS:
+	case ECODE_SYS:
 		frame->tf_era += 4;	/* Next instruction */
 		syscall_handler();
 		break;
-	case EXCCODE_INE:
+	case ECODE_INE:
 		call_trapsignal(td, SIGILL, ILL_ILLTRP, (void *)frame->tf_era,
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_IPE:
+	case ECODE_IPE:
 		/* Privileged instruction executed from user mode */
 		call_trapsignal(td, SIGILL, ILL_PRVOPC, (void *)frame->tf_era,
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_FPDIS:
+	case ECODE_FPD:
 		/*
 		 * FPU Disabled trap.  Initialize PCB FP state on first use and
 		 * load EUEN + registers onto the CPU.
@@ -528,7 +528,7 @@ do_trap_user(struct trapframe *frame)
 		fpe_state_load(td);
 		critical_exit();
 		break;
-	case EXCCODE_LSXDIS:
+	case ECODE_SXD:
 		/*
 		 * LSX (128-bit SIMD) disabled: snapshot any live scalar FP
 		 * registers into pcb_vregs[][0], zero the upper lanes, enable
@@ -551,7 +551,7 @@ do_trap_user(struct trapframe *frame)
 		fpe_state_load(td);
 		critical_exit();
 		break;
-	case EXCCODE_LASXDIS:
+	case ECODE_ASXD:
 		/*
 		 * LASX (256-bit SIMD) disabled: snapshot any live scalar FP or
 		 * 128-bit LSX lanes, zero newly enabled upper bits, enable
@@ -581,33 +581,33 @@ do_trap_user(struct trapframe *frame)
 		fpe_state_load(td);
 		critical_exit();
 		break;
-	case EXCCODE_BTDIS:
+	case ECODE_BTD:
 		/* LBT (binary translation) is not managed; SIGILL. */
 		call_trapsignal(td, SIGILL, ILL_ILLOPC, (void *)frame->tf_era,
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_FPE: {
+	case ECODE_FPE: {
 		uint64_t fcsr;
 		uint64_t cause_mask;
 		int code;
 
 		critical_enter();
-		if ((csr_read64(LOONGARCH_CSR_EUEN) & CSR_EUEN_FPEN) != 0)
+		if ((la_csr_read64(LA_CSR_EUEN) & LA_CSR_EUEN_FPE) != 0)
 			__asm __volatile("movfcsr2gr %0, $fcsr0" : "=r"(fcsr));
 		else
 			fcsr = pcb->pcb_fcsr0;
 
 		/* Decode the FCSR0 Cause bits into si_code. */
-		if (fcsr & FPU_CSR_INV_X)
+		if (fcsr & LA_FPU_CSR_INV_X)
 			code = FPE_FLTINV;
-		else if (fcsr & FPU_CSR_DIV_X)
+		else if (fcsr & LA_FPU_CSR_DIV_X)
 			code = FPE_FLTDIV;
-		else if (fcsr & FPU_CSR_OVF_X)
+		else if (fcsr & LA_FPU_CSR_OVF_X)
 			code = FPE_FLTOVF;
-		else if (fcsr & FPU_CSR_UDF_X)
+		else if (fcsr & LA_FPU_CSR_UDF_X)
 			code = FPE_FLTUND;
-		else if (fcsr & FPU_CSR_INE_X)
+		else if (fcsr & LA_FPU_CSR_INE_X)
 			code = FPE_FLTRES;
 		else
 			code = FPE_FLTINV;
@@ -616,11 +616,11 @@ do_trap_user(struct trapframe *frame)
 		 * Clear the enabled Cause bits in FCSR0 so the faulting
 		 * instruction does not re-trap FPE on ertn.
 		 */
-		cause_mask = (fcsr & FPU_CSR_ALL_E) <<
-		    (ffsll(FPU_CSR_ALL_X) - ffsll(FPU_CSR_ALL_E));
-		fcsr &= ~(cause_mask & FPU_CSR_ALL_X);
+		cause_mask = (fcsr & LA_FPU_CSR_ALL_E) <<
+		    (ffsll(LA_FPU_CSR_ALL_X) - ffsll(LA_FPU_CSR_ALL_E));
+		fcsr &= ~(cause_mask & LA_FPU_CSR_ALL_X);
 		pcb->pcb_fcsr0 = fcsr;
-		if ((csr_read64(LOONGARCH_CSR_EUEN) & CSR_EUEN_FPEN) != 0)
+		if ((la_csr_read64(LA_CSR_EUEN) & LA_CSR_EUEN_FPE) != 0)
 			__asm __volatile("movgr2fcsr $fcsr0, %0" :: "r"(fcsr));
 		critical_exit();
 
@@ -629,7 +629,7 @@ do_trap_user(struct trapframe *frame)
 		userret(td, frame);
 		break;
 	}
-	case EXCCODE_BP:
+	case ECODE_BRK:
 #ifdef KDTRACE_HOOKS
 		{
 			dtrace_return_probe_ptr_t ret_probe;
@@ -651,14 +651,14 @@ do_trap_user(struct trapframe *frame)
 		    exception);
 		userret(td, frame);
 		break;
-	case EXCCODE_WATCH:
+	case ECODE_WPE:
 		la_watch_handler(td, frame);
 		userret(td, frame);
 		break;
 	default:
-		frame->tf_crmd = csr_read64(LOONGARCH_CSR_CRMD);
-		frame->tf_euen = csr_read64(LOONGARCH_CSR_EUEN);
-		frame->tf_ecfg = csr_read64(LOONGARCH_CSR_ECFG);
+		frame->tf_crmd = la_csr_read64(LA_CSR_CRMD);
+		frame->tf_euen = la_csr_read64(LA_CSR_EUEN);
+		frame->tf_ecfg = la_csr_read64(LA_CSR_ECFG);
 		dump_regs(frame);
 		panic("Unknown userland exception %lx, trap value %lx\n",
 		    exception, frame->tf_badvaddr);

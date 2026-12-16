@@ -151,7 +151,7 @@ int
 gdb_cpu_signal(int type, int code)
 {
 
-	if (type == EXCCODE_BP)
+	if (type == ECODE_BRK)
 		return (SIGTRAP);
 
 	return (SIGEMT);

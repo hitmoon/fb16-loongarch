@@ -576,7 +576,7 @@ pmap_init_kl3(pt_entry_t *l3)
 static inline uint32_t
 pmap_current_asid(void)
 {
-	return (csr_read32(LOONGARCH_CSR_ASID) & CSR_ASID_ASID);
+	return (la_csr_read32(LA_CSR_ASID) & LA_CSR_ASID_ASID);
 }
 
 #define pmap_pgd_entry(x) (pmap_load(x))
@@ -595,7 +595,7 @@ set_pgd_asid(uint32_t asid, vm_offset_t pgdl)
     "csrwr %[pgdl_val], %[pgdl_reg] \n\t"
     "csrwr %[asid_val], %[asid_reg] \n\t"
     : [asid_val] "+r" (asid), [pgdl_val] "+r" (pgdl)
-    : [asid_reg] "i" (LOONGARCH_CSR_ASID), [pgdl_reg] "i" (LOONGARCH_CSR_PGDL)
+    : [asid_reg] "i" (LA_CSR_ASID), [pgdl_reg] "i" (LA_CSR_PGDL)
     : "memory"
     );
 }
@@ -1018,7 +1018,7 @@ pmap_bootstrap(vm_offset_t pgd, vm_paddr_t kernstart, vm_size_t kernlen)
 #endif
 
 	/* invalid kernel pgdl */
-	csr_write64(kernel_pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
+	la_csr_write64(kernel_pmap->pm_pgdl, LA_CSR_PGDL);
 
 #define alloc_pages(var, np)						\
 	(var) = freemempos;						\
@@ -1445,7 +1445,7 @@ pmap_update_pde(pmap_t pmap, vm_offset_t va, pd_entry_t *pde, pd_entry_t newpde)
 		struct la_pde_action *act;
 		u_int cpuid;
 
-		KASSERT((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0,
+		KASSERT((la_csr_read32(LA_CSR_CRMD) & LA_CSR_CRMD_IE) != 0,
 		    ("pmap_update_pde: interrupts disabled"));
 		critical_enter();
 		cpuid = PCPU_GET(cpuid);
@@ -3526,7 +3526,7 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 
 	ehi = va & ~((2UL << ps) - 1);
 	__asm __volatile("csrwr %0, %1" : "+r"(ehi) :
-	    "i"(LOONGARCH_CSR_TLBEHI));
+	    "i"(LA_CSR_TLBEHI));
 	if (huge) {
 		/*
 		 * Drop any existing translation for this huge page and fill
@@ -3553,15 +3553,15 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 				invtlb(INVTLB_ADDR_GFALSE_AND_ASID, asid, pair);
 		}
 		__asm __volatile("csrrd %0, %1" : "=r"(idx) :
-		    "i"(LOONGARCH_CSR_TLBIDX));
-		idx = (idx & ~(CSR_TLBIDX_PS | CSR_TLBIDX_EHINV)) |
-		    (ps << CSR_TLBIDX_PS_SHIFT);
+		    "i"(LA_CSR_TLBIDX));
+		idx = (idx & ~(LA_CSR_TLBIDX_PS | LA_CSR_TLBIDX_NE)) |
+		    (ps << LA_CSR_TLBIDX_PS_SHIFT);
 		__asm __volatile("csrwr %0, %1" : "+r"(idx) :
-		    "i"(LOONGARCH_CSR_TLBIDX));
+		    "i"(LA_CSR_TLBIDX));
 		__asm __volatile("csrwr %0, %1" : "+r"(elo0) :
-		    "i"(LOONGARCH_CSR_TLBELO0));
+		    "i"(LA_CSR_TLBELO0));
 		__asm __volatile("csrwr %0, %1" : "+r"(elo1) :
-		    "i"(LOONGARCH_CSR_TLBELO1));
+		    "i"(LA_CSR_TLBELO1));
 		__asm __volatile("tlbfill");
 		TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbfill huge"
 		    " va=%#lx ps=%lu ELO0=%#lx ELO1=%#lx\n",
@@ -3570,21 +3570,21 @@ pmap_update_tlb(pmap_t pmap, vm_offset_t va)
 	} else {
 		__asm __volatile("tlbsrch");
 		__asm __volatile("csrrd %0, %1" : "=r"(idx) :
-		    "i"(LOONGARCH_CSR_TLBIDX));
+		    "i"(LA_CSR_TLBIDX));
 		/*
 		 * TLBSRCH left NE set if it missed.  Outside a TLB refill
 		 * exception both TLBFILL and TLBWR write V = !NE, so
 		 * remember the miss and clear NE before writing TLBIDX.
 		 */
-		miss = (idx & CSR_TLBIDX_EHINV) != 0;
-		idx = (idx & ~(CSR_TLBIDX_PS | CSR_TLBIDX_EHINV)) |
-		    (ps << CSR_TLBIDX_PS_SHIFT);
+		miss = (idx & LA_CSR_TLBIDX_NE) != 0;
+		idx = (idx & ~(LA_CSR_TLBIDX_PS | LA_CSR_TLBIDX_NE)) |
+		    (ps << LA_CSR_TLBIDX_PS_SHIFT);
 		__asm __volatile("csrwr %0, %1" : "+r"(idx) :
-		    "i"(LOONGARCH_CSR_TLBIDX));
+		    "i"(LA_CSR_TLBIDX));
 		__asm __volatile("csrwr %0, %1" : "+r"(elo0) :
-		    "i"(LOONGARCH_CSR_TLBELO0));
+		    "i"(LA_CSR_TLBELO0));
 		__asm __volatile("csrwr %0, %1" : "+r"(elo1) :
-		    "i"(LOONGARCH_CSR_TLBELO1));
+		    "i"(LA_CSR_TLBELO1));
 		if (miss) {
 			__asm __volatile("tlbfill");
 			TLB_DBG("pmap_update_tlb: cpu%d pid=%d (%s) tlbfill"
@@ -6296,7 +6296,7 @@ pmap_deactivate_lazy(pmap_t pmap, int cpuid)
 	if (PCPU_GET(curpmap) != pmap)
 		return;
 
-	csr_write64(vmspace0_pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
+	la_csr_write64(vmspace0_pmap->pm_pgdl, LA_CSR_PGDL);
 	PCPU_SET(curpmap, vmspace0_pmap);
 #ifdef SMP
 	/* CPU_CLR_ATOMIC uses amand_db.d, which provides full barrier order. */
@@ -6327,7 +6327,7 @@ pmap_activate_sw_int(struct thread *td, bool lazy)
 
 	cpuid = PCPU_GET(cpuid);
 	if (pmap == vmspace0_pmap) {
-		csr_write64(vmspace0_pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
+		la_csr_write64(vmspace0_pmap->pm_pgdl, LA_CSR_PGDL);
 		PCPU_SET(curpmap, vmspace0_pmap);
 		if (oldpmap != vmspace0_pmap) {
 #ifdef SMP
@@ -6465,8 +6465,8 @@ pmap_activate_boot(pmap_t pmap)
 #endif
 	}
 	PCPU_SET(curpmap, pmap);
-	csr_write64(pmap->pm_pgdl, LOONGARCH_CSR_PGDL);
-	csr_write64(pmap->pm_pgdh, LOONGARCH_CSR_PGDH);
+	la_csr_write64(pmap->pm_pgdl, LA_CSR_PGDL);
+	la_csr_write64(pmap->pm_pgdh, LA_CSR_PGDH);
 
 	/*
 	 * Discard all TLB entries on this CPU.  APs join pm_active after the

@@ -63,9 +63,9 @@
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
 
-CTASSERT(PCB_FP_STARTED == CSR_EUEN_FPEN);
-CTASSERT(PCB_FP_LSX_STARTED == CSR_EUEN_LSXEN);
-CTASSERT(PCB_FP_LASX_STARTED == CSR_EUEN_LASXEN);
+CTASSERT(PCB_FP_STARTED == LA_CSR_EUEN_FPE);
+CTASSERT(PCB_FP_LSX_STARTED == LA_CSR_EUEN_SXE);
+CTASSERT(PCB_FP_LASX_STARTED == LA_CSR_EUEN_ASXE);
 CTASSERT(offsetof(struct pcb, pcb_onfault) < 2048);
 
 static void get_fpcontext(struct thread *td, mcontext_t *mcp);
@@ -204,9 +204,9 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 			return (EINVAL);
 
 		/* Keep only load/store/size, and force PLV3-only. */
-		ctrl &= CSR_DBC_LOADEN | CSR_DBC_STOREEN | CSR_DBC_SIZE_MASK;
-		ctrl |= CSR_DBC_PLV3;
-		if ((ctrl & (CSR_DBC_LOADEN | CSR_DBC_STOREEN)) == 0)
+		ctrl &= LA_CSR_DBC_LOADEN | LA_CSR_DBC_STOREEN | LA_CSR_DBC_SIZE_MASK;
+		ctrl |= LA_CSR_DBC_PLV3;
+		if ((ctrl & (LA_CSR_DBC_LOADEN | LA_CSR_DBC_STOREEN)) == 0)
 			return (EINVAL);
 
 		regs->db_slots[i].db_addr = addr;
@@ -255,9 +255,9 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	tf->tf_sp = STACKALIGN(stack);
 	tf->tf_era = imgp->entry_addr;
 	tf->tf_ra = imgp->entry_addr;
-	tf->tf_prmd |= CSR_PRMD_PIE; /* Enable interrupts. */
-	tf->tf_prmd |= PLV_USER << CSR_PRMD_PPLV_SHIFT; /* User mode. */
-	tf->tf_prmd |= CSR_PRMD_PWE; /* Enable watchpoints in user mode. */
+	tf->tf_prmd |= LA_CSR_PRMD_PIE; /* Enable interrupts. */
+	tf->tf_prmd |= LA_PLV_USER << LA_CSR_PRMD_PPLV_SHIFT; /* User mode. */
+	tf->tf_prmd |= LA_CSR_PRMD_PWE; /* Enable watchpoints in user mode. */
 
 	/* Exec drops any inherited watchpoints. */
 	td->td_md.md_watch.active_mask = 0;
@@ -327,9 +327,9 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	 * ertn return to user mode.  PPLV must remain PLV3; writes to the
 	 * PIE and PWE bits are permitted, the remaining bits are read-only.
 	 */
-	if ((mcp->mc_gpregs.gp_prmd & CSR_PRMD_PPLV) != PLV_USER ||
+	if ((mcp->mc_gpregs.gp_prmd & LA_CSR_PRMD_PPLV_MASK) != LA_PLV_USER ||
 	    ((mcp->mc_gpregs.gp_prmd ^ tf->tf_prmd) &
-	    ~(CSR_PRMD_PIE | CSR_PRMD_PWE)) != 0)
+	    ~(LA_CSR_PRMD_PIE | LA_CSR_PRMD_PWE)) != 0)
 		return (EINVAL);
 
 	tf->r0 = mcp->mc_gpregs.r0;

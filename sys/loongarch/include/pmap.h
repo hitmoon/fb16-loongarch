@@ -198,11 +198,11 @@ pt_walker_init(int cpu)
 	uint32_t pwch = PWCH;
 
 	if (cpu_desc[cpu].cpuinfo.hwcap & HWCAP_LOONGARCH_PTW)
-		pwch |= CSR_PWCTL1_PTW;
+		pwch |= LA_CSR_PWCH_HPTW;
 
-	csr_write32(pwcl, LOONGARCH_CSR_PWCTL0);
-	csr_write32(pwch, LOONGARCH_CSR_PWCTL1);
-	csr_write32(curcpu, LOONGARCH_CSR_TMID);
+	la_csr_write32(pwcl, LA_CSR_PWCL);
+	la_csr_write32(pwch, LA_CSR_PWCH);
+	la_csr_write32(curcpu, LA_CSR_TMID);
 }
 
 static inline uint64_t

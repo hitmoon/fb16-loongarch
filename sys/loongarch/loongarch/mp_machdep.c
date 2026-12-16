@@ -168,7 +168,7 @@ release_aps(void *dummy __unused)
 	cpuic_setup_ipi(ipi_handler);
 
 	/* Enable all IPI vectors in the IOCSR IPI controller. */
-	iocsr_write32(0xffffffff, LOONGARCH_IOCSR_IPI_EN);
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
 
 	atomic_store_rel_int(&aps_ready, 1);
 
@@ -202,7 +202,7 @@ init_secondary(uint32_t cpuid)
 	pcpup = &__pcpu[cpuid];
 	__asm __volatile("move $r21, %0" :: "r"(pcpup));
 
-	csr_write64((uint64_t)pcpup, PERCPU_BASE_KS);
+	la_csr_write64((uint64_t)pcpup, PERCPU_BASE_KSAVE);
 
 	/* cpu identify */
 	identify_cpu(cpuid);
@@ -211,7 +211,7 @@ init_secondary(uint32_t cpuid)
 	pt_walker_init(cpuid);
 
 	/* eentry */
-	csr_write64((uint64_t)cpu_exception_handler, LOONGARCH_CSR_EENTRY);
+	la_csr_write64((uint64_t)cpu_exception_handler, LA_CSR_EENTRY);
 
 	/* No printf can be called before while loop exit
 		pc_curthread is NULL !!!
@@ -235,7 +235,7 @@ init_secondary(uint32_t cpuid)
 	 * done by cpuic_init_secondary() below (it enables any IRQ with a
 	 * registered handler, and cpuic_setup_ipi registered the filter).
 	 */
-	iocsr_write32(0xffffffff, LOONGARCH_IOCSR_IPI_EN);
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
 
 	/* Initialize per-CPU EIOINTC routing */
 	eiointc_init_cpu();
@@ -318,7 +318,7 @@ la_tlb_local_flush(pmap_t pmap, uint8_t op, uint64_t addr1, uint64_t addr2,
 	uint64_t va;
 
 	if (pmap == kernel_pmap) {
-		asid = csr_read32(LOONGARCH_CSR_ASID) & CSR_ASID_ASID;
+		asid = la_csr_read32(LA_CSR_ASID) & LA_CSR_ASID_ASID;
 		switch (op) {
 		case LA_TLB_OP_PAGE:
 			invtlb(INVTLB_ADDR_GTRUE_OR_ASID, asid,
@@ -475,7 +475,7 @@ smp_targeted_tlb_shootdown(pmap_t pmap, vm_offset_t addr1, vm_offset_t addr2,
 		return;
 	}
 
-	if ((csr_read32(LOONGARCH_CSR_CRMD) & CSR_CRMD_IE) != 0) {
+	if ((la_csr_read32(LA_CSR_CRMD) & LA_CSR_CRMD_IE) != 0) {
 		req = &la_tlb_req[self];
 		mygen = req->gen + 1;
 		req->pmap = pmap;
@@ -850,7 +850,7 @@ cpu_init_fdt(u_int id, phandle_t node, u_int addr_size, pcell_t *reg)
 	 * Address the AP by its hardware id (the raw FDT reg value in
 	 * reg_data), not the renumbered 0-based cpuid: csr_mail_send targets a
 	 * physical CPU, and the AP side (locore.S mpentry) indexes
-	 * __loongarch_boot_ap by CSR_CPUID == reg_data.  ipi_cpu() takes the
+	 * __loongarch_boot_ap by LA_CSR_CPUID == reg_data.  ipi_cpu() takes the
 	 * 0-based cpuid (it indexes cpuid_to_pcpu[]), so it keeps cpuid.
 	 */
 	csr_mail_send(addr, (u_int)reg_data, 0);
@@ -871,7 +871,7 @@ cpu_init_fdt(u_int id, phandle_t node, u_int addr_size, pcell_t *reg)
 #ifdef DEV_ACPI
 /*
  * ACPI twin of cpu_init_fdt: start one AP identified by its hardware core id
- * (the MADT CORE_PIC CoreId, == CSR_CPUID).  The AP is woken the same way as
+ * (the MADT CORE_PIC CoreId, == LA_CSR_CPUID).  The AP is woken the same way as
  * on FDT (csr_mail_send of the mpentry address + IPI); only the enumeration
  * source differs.
  */
@@ -948,7 +948,7 @@ cpu_mp_start(void)
 	 * these enabled (and its FDT eioic driver attaches), but on 3A6000 they
 	 * are masked and the eioic driver never attaches, so do it here.
 	 */
-	iocsr_write32(0xffffffff, LOONGARCH_IOCSR_IPI_EN);
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
 	/*
 	 * EXTIOI was already enabled + the EIOINTC router programmed once
 	 * in eioic_attach() (BUS_PASS_INTERRUPT, before device probe).

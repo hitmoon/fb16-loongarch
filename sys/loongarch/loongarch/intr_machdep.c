@@ -35,19 +35,19 @@ csr_mail_send(uint64_t data, int cpu, int mailbox)
 {
 	uint64_t val;
 
-	val = IOCSR_MBUF_SEND_BLOCKING;
-	val |= (IOCSR_MBUF_SEND_BOX_HI(mailbox)
-	    << IOCSR_MBUF_SEND_BOX_SHIFT);
-	val |= (cpu << IOCSR_MBUF_SEND_CPU_SHIFT);
-	val |= (data & IOCSR_MBUF_SEND_H32_MASK);
-	iocsr_write64(val, LOONGARCH_IOCSR_MBUF_SEND);
+	val = LA_IOCSR_MBUF_SEND_BLOCKING;
+	val |= (LA_IOCSR_MBUF_SEND_BOX_HI(mailbox)
+	    << LA_IOCSR_MBUF_SEND_BOX_SHIFT);
+	val |= (cpu << LA_IOCSR_MBUF_SEND_CPU_SHIFT);
+	val |= (data & LA_IOCSR_MBUF_SEND_H32_MASK);
+	la_iocsr_write64(val, LA_IOCSR_MBUF_SEND);
 
-	val = IOCSR_MBUF_SEND_BLOCKING;
-	val |= (IOCSR_MBUF_SEND_BOX_LO(mailbox)
-	    << IOCSR_MBUF_SEND_BOX_SHIFT);
-	val |= (cpu << IOCSR_MBUF_SEND_CPU_SHIFT);
-	val |= (data << IOCSR_MBUF_SEND_BUF_SHIFT);
-	iocsr_write64(val, LOONGARCH_IOCSR_MBUF_SEND);
+	val = LA_IOCSR_MBUF_SEND_BLOCKING;
+	val |= (LA_IOCSR_MBUF_SEND_BOX_LO(mailbox)
+	    << LA_IOCSR_MBUF_SEND_BOX_SHIFT);
+	val |= (cpu << LA_IOCSR_MBUF_SEND_CPU_SHIFT);
+	val |= (data << LA_IOCSR_MBUF_SEND_BUF_SHIFT);
+	la_iocsr_write64(val, LA_IOCSR_MBUF_SEND);
 }
 
 uint32_t
@@ -55,8 +55,8 @@ ipi_read_clear(int cpu)
 {
 	uint32_t action;
 
-	action = iocsr_read32(LOONGARCH_IOCSR_IPI_STATUS);
-	iocsr_write32(action, LOONGARCH_IOCSR_IPI_CLEAR);
+	action = la_iocsr_read32(LA_IOCSR_IPI_STATUS);
+	la_iocsr_write32(action, LA_IOCSR_IPI_CLEAR);
 	wbflush();
 	return (action);
 }
@@ -67,10 +67,10 @@ ipi_write_action(int cpu, uint32_t action)
 	unsigned int irq;
 
 	while ((irq = ffs(action))) {
-		uint32_t val = IOCSR_IPI_SEND_BLOCKING;
+		uint32_t val = LA_IOCSR_IPI_SEND_BLOCKING;
 		val |= (irq - 1);
-		val |= (cpu << IOCSR_IPI_SEND_CPU_SHIFT);
-		iocsr_write32(val, LOONGARCH_IOCSR_IPI_SEND);
+		val |= (cpu << LA_IOCSR_IPI_SEND_CPU_SHIFT);
+		la_iocsr_write32(val, LA_IOCSR_IPI_SEND);
 		action &= ~(1U << (irq - 1));
 	}
 }

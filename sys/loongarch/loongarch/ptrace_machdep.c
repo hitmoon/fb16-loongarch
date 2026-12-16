@@ -68,7 +68,7 @@ ptrace_single_step(struct thread *td)
 	/*
 	 * Arm a single step: la_watch_load() will program IB0 at the current
 	 * PC and set FWPS.SKIP on the next switch-in, so exactly one user
-	 * instruction executes before EXCCODE_WATCH fires.
+	 * instruction executes before ECODE_WPE fires.
 	 */
 	td->td_md.md_ss_addr = td->td_frame->tf_era;
 	td->td_md.md_ss_active = 1;
