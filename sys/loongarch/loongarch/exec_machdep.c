@@ -162,12 +162,13 @@ int
 fill_dbregs(struct thread *td, struct dbreg *regs)
 {
 	struct la_watch_image *img = &td->td_md.md_watch;
-	unsigned i;
+	unsigned i, nslots;
 
+	nslots = la_watch_num_slots();
 	memset(regs, 0, sizeof(*regs));
 	regs->db_revision = 1;
-	regs->db_nslots = LA_WATCH_SLOTS;
-	for (i = 0; i < LA_WATCH_SLOTS; i++) {
+	regs->db_nslots = nslots;
+	for (i = 0; i < nslots; i++) {
 		if ((img->active_mask & (1u << i)) != 0) {
 			regs->db_slots[i].db_addr = img->slot[i].addr;
 			regs->db_slots[i].db_ctrl = img->slot[i].ctrl;
@@ -182,7 +183,9 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 	struct la_watch_image *img = &td->td_md.md_watch;
 	uint64_t addr, ctrl;
 	uint32_t mask;
-	unsigned i;
+	unsigned i, nslots;
+
+	nslots = la_watch_num_slots();
 
 	/*
 	 * Validate each requested slot.  ptrace may only arm user-mode
@@ -192,6 +195,9 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 		ctrl = regs->db_slots[i].db_ctrl;
 		if (ctrl == 0)
 			continue;		/* slot unused */
+
+		if (i >= nslots)
+			return (EINVAL);
 
 		addr = regs->db_slots[i].db_addr;
 		if (addr >= VM_MAXUSER_ADDRESS)
@@ -211,10 +217,14 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 	mask = 0;
 
 	for (i = 0; i < LA_WATCH_SLOTS; i++) {
-		img->slot[i].addr = regs->db_slots[i].db_addr;
-		img->slot[i].ctrl = regs->db_slots[i].db_ctrl;
-		if (regs->db_slots[i].db_ctrl != 0)
+		if (i < nslots && regs->db_slots[i].db_ctrl != 0) {
+			img->slot[i].addr = regs->db_slots[i].db_addr;
+			img->slot[i].ctrl = regs->db_slots[i].db_ctrl;
 			mask |= (1u << i);
+		} else {
+			img->slot[i].addr = 0;
+			img->slot[i].ctrl = 0;
+		}
 	}
 	img->active_mask = mask;
 
