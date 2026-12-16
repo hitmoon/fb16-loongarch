@@ -248,6 +248,11 @@
 
 #define	LOONGARCH_CSR_TINTCLR	0x44	/* Timer interrupt clear */
 
+/* Implementation-dependent registers */
+#define	LOONGARCH_CSR_IMPCTL1	0x80	/* Loongson config1 */
+#define	CSR_STFILL_SHIFT	8
+#define	CSR_STFILL		(_ULCAST_(0x1) << CSR_STFILL_SHIFT)
+
 /* TLB Refill registers */
 #define	LOONGARCH_CSR_TLBRENTRY	0x88	/* TLB refill exception entry */
 #define	LOONGARCH_CSR_TLBRSAVE	0x8b	/* KSave for TLB refill exception */
