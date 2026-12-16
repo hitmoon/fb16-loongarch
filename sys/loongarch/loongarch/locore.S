@@ -203,6 +203,14 @@ virtdone:
 	li.d            $t0, 0x8000000000000001 /* CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
 	csrwr           $t0, LOONGARCH_CSR_DMWIN0
 
+	/*
+	 * Disable SFB (Store Fill Buffer) for 4KB page size to avoid
+	 * SFB cache alias / store-merging corruption on LA464 (3A5000).
+	 */
+	li.d		$t0, 0
+	li.d		$t1, CSR_STFILL
+	csrxchg		$t0, $t1, LOONGARCH_CSR_IMPCTL1
+
 	la.pcrel	$t0, Lbss
         ld.d		$t0, $t0, 0         # clear .bss
         st.d            $zero, $t0, 0
@@ -511,6 +519,14 @@ svirtdone:
 	/* for uart */
 	li.d            $t0, 0x8000000000000001 /* CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
 	csrwr           $t0, LOONGARCH_CSR_DMWIN0
+
+	/*
+	 * Disable SFB (Store Fill Buffer) for 4KB page size to avoid
+	 * SFB cache alias / store-merging corruption on LA464 (3A5000).
+	 */
+	li.d		$t0, 0
+	li.d		$t1, CSR_STFILL
+	csrxchg		$t0, $t1, LOONGARCH_CSR_IMPCTL1
 
 	/* get cpuid, pass to init_secondary */
 	csrrd	$a0, LOONGARCH_CSR_CPUID
