@@ -24,13 +24,13 @@
 #include "lldb/Target/SectionLoadList.h"
 #include "lldb/Target/Target.h"
 #include "lldb/Utility/DataBufferHeap.h"
-#include "lldb/Utility/LLDBAssert.h"
 #include "lldb/Utility/LLDBLog.h"
 #include "lldb/Utility/Log.h"
 #include "lldb/Utility/StreamString.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <memory>
+#include <set>
 
 using namespace lldb;
 using namespace lldb_private;
@@ -117,7 +117,8 @@ static PluginProperties &GetGlobalPluginProperties() {
 template <typename ptr_t>
 static bool ReadJITEntry(const addr_t from_addr, Process *process,
                          jit_code_entry<ptr_t> *entry) {
-  lldbassert(from_addr % sizeof(ptr_t) == 0);
+  if (from_addr % sizeof(ptr_t) != 0)
+    return false;
 
   ArchSpec::Core core = process->GetTarget().GetArchitecture().GetCore();
   bool i386_target = ArchSpec::kCore_x86_32_first <= core &&
@@ -298,6 +299,14 @@ bool JITLoaderGDB::ReadJITDescriptorImpl(bool all_entries) {
     return false;
   }
 
+  if (jit_desc.version != 1) {
+    LLDB_LOGF(log,
+              "JITLoaderGDB::%s unsupported or invalid JIT descriptor "
+              "version %u",
+              __FUNCTION__, jit_desc.version);
+    return false;
+  }
+
   jit_actions_t jit_action = (jit_actions_t)jit_desc.action_flag;
   addr_t jit_relevant_entry = (addr_t)jit_desc.relevant_entry;
   if (all_entries) {
@@ -305,7 +314,15 @@ bool JITLoaderGDB::ReadJITDescriptorImpl(bool all_entries) {
     jit_relevant_entry = (addr_t)jit_desc.first_entry;
   }
 
+  std::set<addr_t> visited;
   while (jit_relevant_entry != 0) {
+    if (!visited.insert(jit_relevant_entry).second) {
+      LLDB_LOGF(log,
+                "JITLoaderGDB::%s detected cycle in JIT entry list at 0x%" PRIx64,
+                __FUNCTION__, jit_relevant_entry);
+      return false;
+    }
+
     jit_code_entry<ptr_t> jit_entry;
     if (!ReadJITEntry(jit_relevant_entry, m_process, &jit_entry)) {
       LLDB_LOGF(log, "JITLoaderGDB::%s failed to read JIT entry at 0x%" PRIx64,
@@ -393,7 +410,9 @@ bool JITLoaderGDB::ReadJITDescriptorImpl(bool all_entries) {
     } else if (jit_action == JIT_NOACTION) {
       // Nothing to do
     } else {
-      assert(false && "Unknown jit action");
+      LLDB_LOGF(log, "JITLoaderGDB::%s unknown JIT action %u", __FUNCTION__,
+                static_cast<unsigned>(jit_action));
+      return false;
     }
 
     if (all_entries)

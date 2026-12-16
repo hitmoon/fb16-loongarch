@@ -360,7 +360,7 @@ void NativeProcessFreeBSD::MonitorSIGTRAP(lldb::pid_t pid) {
           thread->SetStoppedByWatchpoint(wp_index);
           SetCurrentThreadID(thread->GetID());
           SetState(StateType::eStateStopped, true);
-          break;
+          return;
         }
 
         thread->SetStoppedByTrace();

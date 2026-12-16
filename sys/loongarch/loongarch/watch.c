@@ -171,6 +171,13 @@ la_watch_init(void)
 	    "slot(s), CRMD.WE enabled\n", la_watch_slots, la_ib_slots);
 }
 
+unsigned int
+la_watch_num_slots(void)
+{
+
+	return (la_watch_slots);
+}
+
 /*
  * Called from pmap_activate_sw on every context switch, after the incoming
  * pmap's ASID is installed.  Program DB/IB0 slots from the incoming thread's
@@ -217,14 +224,15 @@ la_watch_load(struct thread *td)
 	}
 
 	/*
-	 * Single-step (ptrace): arm IB0 at the stepped instruction and set
-	 * FWPS.SKIP so exactly one instruction executes before the
-	 * fetch-watchpoint exception fires.  When not stepping, disarm IB0
-	 * only if it was previously armed on this CPU.
+	 * Single-step (ptrace): arm IB0 with wildcard mask (~0ULL) and set
+	 * FWPS.SKIP so the current instruction executes once before the
+	 * fetch-watchpoint exception traps on the immediately following
+	 * instruction (instead of matching only the skipped PC).  When not
+	 * stepping, disarm IB0 only if it was previously armed on this CPU.
 	 */
 	if (want_ib0) {
 		csr_write64(td->td_md.md_ss_addr, LOONGARCH_CSR_IB0ADDR);
-		csr_write64(0, LOONGARCH_CSR_IB0MASK);
+		csr_write64(~0ULL, LOONGARCH_CSR_IB0MASK);
 		csr_write64(CSR_DBC_PLV3, LOONGARCH_CSR_IB0CTRL);
 		csr_write64(0, LOONGARCH_CSR_IB0ASID);
 		csr_write64(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
@@ -237,10 +245,12 @@ la_watch_load(struct thread *td)
 }
 
 /*
- * EXCCODE_WATCH handler.  tf_era is the faulting access instruction;
- * tf_badvaddr is the watched address.  Disable each firing slot in hardware
- * and in the thread image (fire-once), then deliver SIGTRAP/TRAP_TRACE with
- * si_addr = the watched data address.
+ * EXCCODE_WATCH handler.  tf_era is the faulting access instruction.
+ * LoongArch hardware does not update CSR.BADV on EXCCODE_WATCH, so the
+ * watched data address is taken from the firing slot's saved addr in
+ * td->td_md.md_watch.  Disable each firing slot in hardware and in the
+ * thread image (fire-once), then deliver SIGTRAP/TRAP_TRACE with
+ * si_addr = the watched data address (or tf_era for single-step).
  */
 void
 la_watch_handler(struct thread *td, struct trapframe *frame)
@@ -248,7 +258,7 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 	uint64_t mwps, fwps;
 	ksiginfo_t ksi;
 	unsigned i;
-	bool fired;
+	bool data_fired, fired;
 	void *addr;
 
 	mwps = csr_read64(LOONGARCH_CSR_MWPS);
@@ -256,6 +266,7 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 		csr_write64(mwps, LOONGARCH_CSR_MWPS);	/* W1C */
 
 	addr = NULL;
+	data_fired = false;
 	fired = false;
 
 	/* Single-step via IB0 + FWPS.SKIP (instruction fetch watchpoint). */
@@ -274,22 +285,26 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 	for (i = 0; i < la_watch_slots; i++) {
 		if ((mwps & (1ul << i)) == 0)
 			continue;
+		if (!data_fired) {
+			addr = (void *)td->td_md.md_watch.slot[i].addr;
+			data_fired = true;
+		}
 		la_db_program(i, 0, 0, 0);
 		PCPU_SET(watch_armed, PCPU_GET(watch_armed) & ~(1u << i));
 		td->td_md.md_watch.slot[i].addr = 0;
 		td->td_md.md_watch.slot[i].ctrl = 0;
 		td->td_md.md_watch.active_mask &= ~(1u << i);
 		fired = true;
-		addr = (void *)frame->tf_badvaddr;
 	}
 
 	if (!fired)
 		return;
 
-	printf("WATCHPOINT HIT: pid=%d (%s) badvaddr=%#lx era=%#lx "
+	printf("WATCHPOINT HIT: pid=%d (%s) addr=%#lx badvaddr=%#lx era=%#lx "
 	    "MWPS=%#lx FWPS=%#lx\n", td->td_proc->p_pid, td->td_proc->p_comm,
-	    (unsigned long)frame->tf_badvaddr, (unsigned long)frame->tf_era,
-	    (unsigned long)mwps, (unsigned long)fwps);
+	    (unsigned long)(uintptr_t)addr, (unsigned long)frame->tf_badvaddr,
+	    (unsigned long)frame->tf_era, (unsigned long)mwps,
+	    (unsigned long)fwps);
 
 	ksiginfo_init_trap(&ksi);
 	ksi.ksi_signo = SIGTRAP;

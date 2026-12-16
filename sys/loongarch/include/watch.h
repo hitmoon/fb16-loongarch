@@ -40,6 +40,7 @@ struct thread;
 struct trapframe;
 
 void	la_watch_init(void);
+unsigned int la_watch_num_slots(void);
 void	la_watch_load(struct thread *td);
 void	la_watch_handler(struct thread *td, struct trapframe *frame);
 int	la_watch_kern_handler(struct trapframe *frame);
