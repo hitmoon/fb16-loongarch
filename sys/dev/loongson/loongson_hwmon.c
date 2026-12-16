@@ -21,7 +21,7 @@
 
 #define	TZ_ZEROC			2731
 
-/* SMC mailbox message bit layout (LOONGARCH_IOCSR_SMCMBX). */
+/* SMC mailbox message bit layout (LA_IOCSR_SMCMBX). */
 #define	SMC_MSG_ID_SHIFT		0
 #define	SMC_MSG_ID_MASK			0xffU
 #define	SMC_MSG_INFO_SHIFT		8
@@ -83,7 +83,7 @@ loongson_hwmon_smc_xfer(struct loongson_hwmon_softc *sc, uint32_t id,
 
 	sx_xlock(&sc->sc_smc_lock);
 
-	msg = iocsr_read32(LOONGARCH_IOCSR_SMCMBX);
+	msg = la_iocsr_read32(LA_IOCSR_SMCMBX);
 	if ((msg & SMC_MSG_COMPLETE) == 0) {
 		sx_xunlock(&sc->sc_smc_lock);
 		return (EBUSY);
@@ -95,13 +95,13 @@ loongson_hwmon_smc_xfer(struct loongson_hwmon_softc *sc, uint32_t id,
 	    ((cmd & SMC_MSG_CMD_MASK) << SMC_MSG_CMD_SHIFT) |
 	    ((extra & SMC_MSG_EXTRA_MASK) << SMC_MSG_EXTRA_SHIFT);
 
-	iocsr_write32(req, LOONGARCH_IOCSR_SMCMBX);
-	misc = iocsr_read64(LOONGARCH_IOCSR_MISC_FUNC);
-	iocsr_write64(misc | IOCSR_MISC_FUNC_SOFT_INT,
-	    LOONGARCH_IOCSR_MISC_FUNC);
+	la_iocsr_write32(req, LA_IOCSR_SMCMBX);
+	misc = la_iocsr_read64(LA_IOCSR_MISC_FUNC);
+	la_iocsr_write64(misc | LA_IOCSR_MISC_FUNC_SOFT_INT,
+	    LA_IOCSR_MISC_FUNC);
 
 	for (retries = 0; retries < 200; retries++) {
-		msg = iocsr_read32(LOONGARCH_IOCSR_SMCMBX);
+		msg = la_iocsr_read32(LA_IOCSR_SMCMBX);
 		if ((msg & SMC_MSG_COMPLETE) != 0)
 			break;
 		if (retries < 100 || cold)
@@ -143,7 +143,7 @@ loongson_hwmon_cputemp_sysctl(SYSCTL_HANDLER_ARGS)
 	uint32_t raw;
 	int deg_c, dkelvin;
 
-	raw = iocsr_read32(LOONGARCH_IOCSR_CPUTEMP);
+	raw = la_iocsr_read32(LA_IOCSR_CPUTEMP);
 	deg_c = (int)(int8_t)(raw & 0xffU);
 	dkelvin = deg_c * 10 + TZ_ZEROC;
 
@@ -155,7 +155,7 @@ loongson_hwmon_cputemp_raw_sysctl(SYSCTL_HANDLER_ARGS)
 {
 	uint32_t raw;
 
-	raw = iocsr_read32(LOONGARCH_IOCSR_CPUTEMP);
+	raw = la_iocsr_read32(LA_IOCSR_CPUTEMP);
 	return (sysctl_handle_32(oidp, &raw, 0, req));
 }
 
@@ -228,9 +228,9 @@ loongson_hwmon_identify(driver_t *driver, device_t parent)
 	if (device_find_child(parent, "loongson_hwmon", DEVICE_UNIT_ANY) != NULL)
 		return;
 
-	features = iocsr_read64(LOONGARCH_IOCSR_FEATURES);
-	smcmbx = iocsr_read32(LOONGARCH_IOCSR_SMCMBX);
-	if ((features & IOCSRF_TEMP) == 0 && (smcmbx & SMC_MSG_COMPLETE) == 0)
+	features = la_iocsr_read64(LA_IOCSR_FEATURES);
+	smcmbx = la_iocsr_read32(LA_IOCSR_SMCMBX);
+	if ((features & LA_IOCSRF_TEMP) == 0 && (smcmbx & SMC_MSG_COMPLETE) == 0)
 		return;
 
 	if (BUS_ADD_CHILD(parent, 0, "loongson_hwmon", 0) == NULL)
@@ -264,8 +264,8 @@ loongson_hwmon_attach(device_t dev)
 	ctx = device_get_sysctl_ctx(dev);
 	tree = device_get_sysctl_tree(dev);
 
-	features = iocsr_read64(LOONGARCH_IOCSR_FEATURES);
-	if ((features & IOCSRF_TEMP) != 0) {
+	features = la_iocsr_read64(LA_IOCSR_FEATURES);
+	if ((features & LA_IOCSRF_TEMP) != 0) {
 		sc->sc_has_cputemp = true;
 		SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(tree), OID_AUTO,
 		    "cpu_temperature",

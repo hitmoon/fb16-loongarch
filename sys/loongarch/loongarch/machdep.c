@@ -803,7 +803,7 @@ fdt_physmem_exclude_region_cb(const struct mem_region *mr, void *arg __unused)
  */
 #define	LOONGARCH_EARLY_UART_PHYS	0x1fe001e0
 #define	LOONGARCH_EARLY_UART						\
-    ((volatile uint8_t *)(CSR_DMW0_BASE | LOONGARCH_EARLY_UART_PHYS))
+    ((volatile uint8_t *)(LA_CSR_DMW0_BASE | LOONGARCH_EARLY_UART_PHYS))
 
 static void
 loongarch_early_putc(int c)
@@ -857,7 +857,7 @@ initloongarch(struct loongarch_bootparams *bp)
 	/* Set the pcpu pointer */
 	__asm __volatile("move $r21, %0" :: "r"(pcpup));
 
-	csr_write64((uint64_t)pcpup, PERCPU_BASE_KS);
+	la_csr_write64((uint64_t)pcpup, PERCPU_BASE_KSAVE);
 
 	PCPU_SET(curthread, &thread0);
 
@@ -912,7 +912,7 @@ initloongarch(struct loongarch_bootparams *bp)
 	identify_cpu(0);
 
 	/* setup EENTRY */
-	csr_write64((uint64_t)cpu_exception_handler, LOONGARCH_CSR_EENTRY);
+	la_csr_write64((uint64_t)cpu_exception_handler, LA_CSR_EENTRY);
 
 	/* init asid */
 	asid_init(0);

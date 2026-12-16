@@ -290,8 +290,8 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	tf->tf_a[0] = 0;
 	tf->tf_a[1] = 0;
 
-	tf->tf_prmd |= CSR_CRMD_IE; /* Enable interrupts. */
-	tf->tf_prmd |= PLV_USER << CSR_CRMD_PLV_SHIFT; /* User mode. */
+	tf->tf_prmd |= LA_CSR_CRMD_IE; /* Enable interrupts. */
+	tf->tf_prmd |= LA_PLV_USER << LA_CSR_CRMD_PLV_SHIFT; /* User mode. */
 
 	td2->td_frame = tf;
 
@@ -303,7 +303,7 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 
 	/* Setup to release spin count in fork_exit(). */
 	td2->td_md.md_spinlock_count = 1;
-	td2->td_md.md_saved_crmd_ie = CSR_CRMD_IE;
+	td2->td_md.md_saved_crmd_ie = LA_CSR_CRMD_IE;
 
 	/* Child starts with no watchpoints. */
 	td2->td_md.md_watch.active_mask = 0;
@@ -358,7 +358,7 @@ cpu_copy_thread(struct thread *td, struct thread *td0)
 
 	/* Setup to release spin count in fork_exit(). */
 	td->td_md.md_spinlock_count = 1;
-	td->td_md.md_saved_crmd_ie = CSR_CRMD_IE;
+	td->td_md.md_saved_crmd_ie = LA_CSR_CRMD_IE;
 
 	/* New threads start with no watchpoints. */
 	td->td_md.md_watch.active_mask = 0;

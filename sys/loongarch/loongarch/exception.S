@@ -34,7 +34,7 @@
 
 .if \mode == 0	/* We came from userspace. */
 
-	csrrd	$t0, PERCPU_BASE_KS	/* percpu */
+	csrrd	$t0, PERCPU_BASE_KSAVE	/* percpu */
 	/* Switch to kernel sp. */
 	ld.d	$t0, $t0, PC_KERNEL_SP
 	addi.d	$t0, $t0, -(TF_SIZE)
@@ -47,7 +47,7 @@
 	st.d	$r21, $sp, TF_R21
 
 	/* Load percpu into r21 from KS4. */
-	csrrd	$r21, PERCPU_BASE_KS
+	csrrd	$r21, PERCPU_BASE_KSAVE
 
 .else
 	move	$t0, $sp		/* already kernel sp */
@@ -57,12 +57,12 @@
 	st.d	$t1, $sp, TF_R13
 
 	/* Load from KS4. */
-	csrrd	$r21, PERCPU_BASE_KS
+	csrrd	$r21, PERCPU_BASE_KSAVE
 	st.d	$r21, $sp, TF_R21
 .endif
 
 	/* Restore t0. */
-	csrrd	$t0, EXCEPTION_KS0
+	csrrd	$t0, EXP_SAVE0
 
 	/* Push GP registers. */
 	st.d	$zero, $sp, TF_R0
@@ -100,28 +100,28 @@
 
 	/* Push CSR registers. */
 .if \mode == 0
-	csrrd	$t0, LOONGARCH_CSR_PRMD
+	csrrd	$t0, LA_CSR_PRMD
 	st.d	$t0, $sp, TF_PRMD
-	csrrd	$t0, LOONGARCH_CSR_ESTAT
+	csrrd	$t0, LA_CSR_ESTAT
 	st.d	$t0, $sp, TF_ESTAT
-	csrrd	$t2, LOONGARCH_CSR_ERA
+	csrrd	$t2, LA_CSR_ERA
 	bstrpick.d $t1, $t0, 21, 16
 .else
-	csrrd	$t0, LOONGARCH_CSR_CRMD
+	csrrd	$t0, LA_CSR_CRMD
 	st.d	$t0, $sp, TF_CRMD
-	csrrd	$t0, LOONGARCH_CSR_PRMD
+	csrrd	$t0, LA_CSR_PRMD
 	st.d	$t0, $sp, TF_PRMD
-	csrrd	$t0, LOONGARCH_CSR_EUEN
+	csrrd	$t0, LA_CSR_EUEN
 	st.d	$t0, $sp, TF_EUEN
-	csrrd	$t0, LOONGARCH_CSR_MISC
+	csrrd	$t0, LA_CSR_MISC
 	st.d	$t0, $sp, TF_MISC
-	csrrd	$t0, LOONGARCH_CSR_ECFG
+	csrrd	$t0, LA_CSR_ECFG
 	st.d	$t0, $sp, TF_ECFG
-	csrrd	$t0, LOONGARCH_CSR_ESTAT
+	csrrd	$t0, LA_CSR_ESTAT
 	st.d	$t0, $sp, TF_ESTAT
-	csrrd	$t0, LOONGARCH_CSR_ERA
+	csrrd	$t0, LA_CSR_ERA
 	st.d	$t0, $sp, TF_ERA
-	csrrd	$t0, LOONGARCH_CSR_BADV
+	csrrd	$t0, LA_CSR_BADV
 	st.d	$t0, $sp, TF_BADVADDR
 .endif
 
@@ -133,15 +133,15 @@
 	 * Disable interrupts for supervisor mode
 	 */
 	li.d	$t0, 1
-	li.d	$t1, CSR_CRMD_IE
-	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
+	li.d	$t1, LA_CSR_CRMD_IE
+	csrxchg	$t0, $t1, LA_CSR_CRMD
 .endif
 
 	/* Pop CSR registers: just restore PRMD and ERA. */
 	ld.d    $t0, $sp, TF_PRMD
-	csrwr   $t0, LOONGARCH_CSR_PRMD
+	csrwr   $t0, LA_CSR_PRMD
 	ld.d    $t0, $sp, TF_ERA
-	csrwr   $t0, LOONGARCH_CSR_ERA
+	csrwr   $t0, LA_CSR_ERA
 .if \mode == 0
 	/* Save kernel sp while $t0 is still scratch. */
 	addi.d	$t0, $sp, TF_SIZE
@@ -184,7 +184,7 @@
 	/* restore user sp */
 	ld.d	$sp, $sp, TF_SP
 .else
-	csrrd	$r21, PERCPU_BASE_KS
+	csrrd	$r21, PERCPU_BASE_KSAVE
 	/* restore kernel sp */
 	ld.d	$sp, $sp, TF_SP
 .endif
@@ -193,22 +193,22 @@
 	.align 12
 ENTRY(cpu_exception_handler)
 	/* Backup t0. */
-	csrwr	$t0, EXCEPTION_KS0
+	csrwr	$t0, EXP_SAVE0
 #ifdef INVARIANTS
 	/*
 	 * Stash the raw ERA in KS2 and KS3 before any code that might
 	 * trigger a nested exception (TLB refill, etc.) for crash/debugger
 	 * inspection of stack/TLB corruption.
 	 */
-	csrrd	$t0, EXCEPTION_KS2
-	csrwr	$t0, EXCEPTION_KS3
+	csrrd	$t0, EXP_SAVE2
+	csrwr	$t0, EXP_SAVE3
 
-	csrrd	$t0, LOONGARCH_CSR_ERA
-	csrwr	$t0, EXCEPTION_KS2
+	csrrd	$t0, LA_CSR_ERA
+	csrwr	$t0, EXP_SAVE2
 #endif
 
-	csrrd	$t0, LOONGARCH_CSR_PRMD
-	andi	$t0, $t0, CSR_PRMD_PPLV
+	csrrd	$t0, LA_CSR_PRMD
+	andi	$t0, $t0, LA_CSR_PRMD_PPLV_MASK
 	beqz	$t0, cpu_exception_handler_supervisor
 	b	cpu_exception_handler_user
 END(cpu_exception_handler)
@@ -225,7 +225,7 @@ END(cpu_exception_handler_supervisor)
 
 ENTRY(cpu_exception_handler_user)
 	save_registers 0
-	li.d	$t0, EXCCODE_SYS
+	li.d	$t0, ECODE_SYS
 	bne	$t1, $t0, 3f
 
 	/* Syscall fast path: advance ERA past syscall insn, skip BADV. */
@@ -237,8 +237,8 @@ ENTRY(cpu_exception_handler_user)
 
 3:
 	st.d	$t2, $sp, TF_ERA
-	beqz	$t1, 4f			/* EXCCODE_RSV (interrupt): skip BADV */
-	csrrd	$t0, LOONGARCH_CSR_BADV
+	beqz	$t1, 4f			/* ECODE_INT (interrupt): skip BADV */
+	csrrd	$t0, LA_CSR_BADV
 	st.d	$t0, $sp, TF_BADVADDR
 4:
 	move	$a0, $sp
@@ -259,8 +259,8 @@ ENTRY(cpu_exception_handler_user)
 	 * Disable interrupts
 	 */
 	li.d	$t0, 1
-	li.d	$t1, CSR_CRMD_IE
-	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
+	li.d	$t1, LA_CSR_CRMD_IE
+	csrxchg	$t0, $t1, LA_CSR_CRMD
 
 	ld.d	$t0, $r21, PC_CURTHREAD
 	ld.w	$t0, $t0, TD_AST
@@ -269,9 +269,9 @@ ENTRY(cpu_exception_handler_user)
 	/*
 	 * Enable interrupts
 	 */
-	li.d	$t0, CSR_CRMD_IE
-	li.d	$t1, CSR_CRMD_IE
-	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
+	li.d	$t0, LA_CSR_CRMD_IE
+	li.d	$t1, LA_CSR_CRMD_IE
+	csrxchg	$t0, $t1, LA_CSR_CRMD
 
 	move	$a0, $sp
 	bl	_C_LABEL(ast)

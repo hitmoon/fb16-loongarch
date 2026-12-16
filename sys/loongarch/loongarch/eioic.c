@@ -65,7 +65,7 @@ eioic_node_write(u_int node, u_int reg, uint32_t data, u_int inhibit)
 	command = ((uint64_t)data << 32) | (1ULL << 31) |
 	    ((uint64_t)inhibit << 27) |
 	    ((uint64_t)(node * EIOIC_CORES_PER_NODE) << 16) | reg;
-	iocsr_write64(command, EIOIC_ANY_SEND);
+	la_iocsr_write64(command, EIOIC_ANY_SEND);
 }
 
 static device_t eioic_dev;	/* single-instance guard */
@@ -84,9 +84,9 @@ eiointc_enable_extioi(void)
 {
 	uint64_t misc;
 
-	misc = iocsr_read64(LOONGARCH_IOCSR_MISC_FUNC);
-	misc |= IOCSR_MISC_FUNC_EXT_IOI_EN;
-	iocsr_write64(misc, LOONGARCH_IOCSR_MISC_FUNC);
+	misc = la_iocsr_read64(LA_IOCSR_MISC_FUNC);
+	misc |= LA_IOCSR_MISC_FUNC_EXT_IOI_EN;
+	la_iocsr_write64(misc, LA_IOCSR_MISC_FUNC);
 }
 
 static void
@@ -107,8 +107,8 @@ eioic_init_router(int vec_count)
 
 	/* Each route's high nibble selects one of 16 node bitmaps. */
 	for (i = 0; i < 8; i++)
-		iocsr_write32((1U << (2 * i)) | (1U << (2 * i + 17)),
-		    LOONGARCH_IOCSR_EXTIOI_NODEMAP_BASE + i * 4);
+		la_iocsr_write32((1U << (2 * i)) | (1U << (2 * i + 17)),
+		    LA_IOCSR_EXTIOI_NODEMAP_BASE + i * 4);
 
 	/*
 	 * IP map: route every group to the EIOINTC's CPU line.  We chain on
@@ -118,8 +118,8 @@ eioic_init_router(int vec_count)
 	bit = (1u << 1);
 	data = bit | (bit << 8) | (bit << 16) | (bit << 24);
 	for (i = 0; i < ngroups / 4; i++)
-		iocsr_write32(data,
-		    LOONGARCH_IOCSR_EXTIOI_IPMAP_BASE + i * 4);
+		la_iocsr_write32(data,
+		    LA_IOCSR_EXTIOI_IPMAP_BASE + i * 4);
 
 	/*
 	 * Route: deliver every vector to Node-0 Core-0.  The low nibble of
@@ -129,8 +129,8 @@ eioic_init_router(int vec_count)
 	bit = (1u << 0);
 	data = bit | (bit << 8) | (bit << 16) | (bit << 24);
 	for (i = 0; i < vec_count / 4; i++)
-		iocsr_write32(data,
-		    LOONGARCH_IOCSR_EXTIOI_ROUTE_BASE + i * 4);
+		la_iocsr_write32(data,
+		    LA_IOCSR_EXTIOI_ROUTE_BASE + i * 4);
 
 	/*
 	 * Enable all vectors.  Leave BOUNCE clear: with BOUNCE armed the
@@ -141,10 +141,10 @@ eioic_init_router(int vec_count)
 	 * unaffected (each MSI write is a discrete rising edge).
 	 */
 	for (i = 0; i < ngroups; i++) {
-		iocsr_write32(0xffffffff,
-		    LOONGARCH_IOCSR_EXTIOI_EN_BASE + i * 4);
-		iocsr_write32(0,
-		    LOONGARCH_IOCSR_EXTIOI_BOUNCE_BASE + i * 4);
+		la_iocsr_write32(0xffffffff,
+		    LA_IOCSR_EXTIOI_EN_BASE + i * 4);
+		la_iocsr_write32(0,
+		    LA_IOCSR_EXTIOI_BOUNCE_BASE + i * 4);
 	}
 }
 
@@ -157,7 +157,7 @@ eioic_write_enable(struct eioic_softc *sc, u_int group)
 	for (node = 0; node < 16; node++) {
 		if ((sc->nodes & (1U << node)) != 0)
 			eioic_node_write(node,
-			    LOONGARCH_IOCSR_EXTIOI_EN_BASE + group * 4,
+			    LA_IOCSR_EXTIOI_EN_BASE + group * 4,
 			    sc->enabled[group], 0);
 	}
 }
@@ -219,21 +219,21 @@ eiointc_bind_vector(device_t dev, u_int vector, struct intr_irqsrc *isrc)
 		/* Initialize a new node without resetting the live router. */
 		for (i = 0; i < 8; i++) {
 			eioic_node_write(target,
-			    LOONGARCH_IOCSR_EXTIOI_NODEMAP_BASE + i * 4,
+			    LA_IOCSR_EXTIOI_NODEMAP_BASE + i * 4,
 			    (1U << (2 * i)) | (1U << (2 * i + 17)), 0);
 			eioic_node_write(target,
-			    LOONGARCH_IOCSR_EXTIOI_EN_BASE + i * 4, 0, 0);
+			    LA_IOCSR_EXTIOI_EN_BASE + i * 4, 0, 0);
 			eioic_node_write(target,
-			    LOONGARCH_IOCSR_EXTIOI_BOUNCE_BASE + i * 4, 0, 0);
+			    LA_IOCSR_EXTIOI_BOUNCE_BASE + i * 4, 0, 0);
 		}
 		for (i = 0; i < 2; i++)
 			eioic_node_write(target,
-			    LOONGARCH_IOCSR_EXTIOI_IPMAP_BASE + i * 4,
+			    LA_IOCSR_EXTIOI_IPMAP_BASE + i * 4,
 			    0x02020202, 0);
 		/* Existing vectors still belong to the boot node. */
 		for (i = 0; i < sc->vec_count / 4; i++)
 			eioic_node_write(target,
-			    LOONGARCH_IOCSR_EXTIOI_ROUTE_BASE + i * 4,
+			    LA_IOCSR_EXTIOI_ROUTE_BASE + i * 4,
 			    ((target << 4) | 1U) * 0x01010101U, 0);
 		sc->nodes |= 1U << target;
 		for (i = 0; i < 8; i++)
@@ -249,7 +249,7 @@ eiointc_bind_vector(device_t dev, u_int vector, struct intr_irqsrc *isrc)
 		route = ((node == 0 ? target : node) << 4) |
 		    (1U << (hwid % EIOIC_CORES_PER_NODE));
 		eioic_node_write(node,
-		    LOONGARCH_IOCSR_EXTIOI_ROUTE_BASE + (vector & ~3U),
+		    LA_IOCSR_EXTIOI_ROUTE_BASE + (vector & ~3U),
 		    route << shift, 0xf ^ (1U << (vector % 4)));
 	}
 	sc->enabled[vector / 32] = enabled;
@@ -278,8 +278,8 @@ eioic_intr(void *arg)
 	tf = curthread->td_intr_frame;
 
 	for (i = 0; i < VEC_REG_COUNT; i++) {
-		isr = iocsr_read64(
-		    LOONGARCH_IOCSR_EXTIOI_ISR_BASE + (i << 3));
+		isr = la_iocsr_read64(
+		    LA_IOCSR_EXTIOI_ISR_BASE + (i << 3));
 		if (!isr)
 			continue;
 
@@ -298,8 +298,8 @@ eioic_intr(void *arg)
 				continue;
 
 			/* Clear this vector's ISR bit in hardware. */
-			iocsr_write64(1ULL << bit,
-			    LOONGARCH_IOCSR_EXTIOI_ISR_BASE + (i << 3));
+			la_iocsr_write64(1ULL << bit,
+			    LA_IOCSR_EXTIOI_ISR_BASE + (i << 3));
 
 			/*
 			 * Do NOT mask the EIOINTC vector here.  The ISR clear

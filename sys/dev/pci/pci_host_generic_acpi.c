@@ -316,7 +316,7 @@ pci_host_generic_acpi_init(device_t dev)
 		/* Use the CPU's DMA capability when firmware omits _CCA. */
 		if (status == AE_NOT_FOUND)
 			sc->base.coherent =
-			    (read_cpucfg(LOONGARCH_CPUCFG3) & CPUCFG3_CCDMA) != 0;
+			    (read_cpucfg(CPUCFG3) & CCFG3_CCDMA) != 0;
 #endif
 	}
 	if (bootverbose)

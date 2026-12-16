@@ -42,15 +42,15 @@
 .macro setup_page_table bsp
 	/* setup STLB page size */
 	li.w		$t0, PAGE_SHIFT
-	csrwr		$t0, LOONGARCH_CSR_STLBPGSIZE
+	csrwr		$t0, LA_CSR_STLBPS
 
 	/* set PWCL */
 	li.d		$t0, PWCL
-	csrwr		$t0, LOONGARCH_CSR_PWCTL0
+	csrwr		$t0, LA_CSR_PWCL
 
 	/* set PWCH */
 	li.d		$t0, PWCH
-	csrwr		$t0, LOONGARCH_CSR_PWCTL1
+	csrwr		$t0, LA_CSR_PWCH
 
 	/* bsp or ap */
 	li.d		$t4, \bsp
@@ -66,18 +66,18 @@
 	mul.d		$t3, $t2, $t3		/* l0 slot */
 	stx.d		$t1, $t0, $t3		/* l1 entry */
 2:
-	csrwr		$t0, LOONGARCH_CSR_PGDH		/* high half */
+	csrwr		$t0, LA_CSR_PGDH		/* high half */
 
 	beqz		$t4, $3f
 	la.pcrel	$t0, pagetable_id_l0
 	la.pcrel	$t1, pagetable_id_l1
-	csrrd		$t2, LOONGARCH_CSR_KS0
+	csrrd		$t2, LA_CSR_SAVE0
 	srli.d		$t2, $t2, L0_SHIFT
 	andi		$t2, $t2, L0_ADDR_MASK
 	li.d		$t3, PTE_SIZE
 	mul.d		$t3, $t2, $t3		/* l0 slot */
 	stx.d		$t1, $t0, $t3		/* l1 entry */
-	csrwr		$t0, LOONGARCH_CSR_PGDL		/* low half identity map*/
+	csrwr		$t0, LA_CSR_PGDL		/* low half identity map*/
 3:
 .endm
 
@@ -92,7 +92,7 @@
  */
 	.globl _start
 _start:
-	csrwr		$a1, LOONGARCH_CSR_KS0
+	csrwr		$a1, LA_CSR_SAVE0
 	/*
 	 * Zero a1 to indicate that we have no DTB pointer. It is already
 	 * included in the loader(8) metadata.
@@ -115,19 +115,19 @@ _start:
 
 	/* disable PG */
 	li.w            $t0, 0xa8               # PLV=0, IE=0, PG=0, DA=1
-	csrwr		$t0, LOONGARCH_CSR_CRMD
+	csrwr		$t0, LA_CSR_CRMD
 
 pagetables:
 	/*
          * map region starting at KERNBASE using L2 hugepage
 	 */
 	li.d		$t5, PMD_KERN_HUGE
-	csrwr		$t5, LOONGARCH_CSR_KS1
+	csrwr		$t5, LA_CSR_SAVE1
 
 	la.pcrel	$t0, pagetable_l1
 	la.pcrel	$t1, pagetable_l2
 	li.d		$t2, KERNBASE
-	csrrd		$t3, LOONGARCH_CSR_KS0
+	csrrd		$t3, LA_CSR_SAVE0
 	move		$t4, $t7
 	bl		create_pagetables_to_l2
 
@@ -136,8 +136,8 @@ pagetables:
 	 */
 	la.pcrel	$t0, pagetable_id_l1
 	la.pcrel	$t1, pagetable_id_l2
-	csrrd		$t2, LOONGARCH_CSR_KS0	/* virtual load address, id mmap */
-	csrrd		$t3, LOONGARCH_CSR_KS0  /* phys load address */
+	csrrd		$t2, LA_CSR_SAVE0	/* virtual load address, id mmap */
+	csrrd		$t3, LA_CSR_SAVE0  /* phys load address */
 	move		$t4, $t7
 	bl		create_pagetables_to_l2
 
@@ -152,7 +152,7 @@ pagetables:
 	 */
 
 	li.d		$t5, PMD_KERN_SUC_HUGE
-	csrwr		$t5, LOONGARCH_CSR_KS1
+	csrwr		$t5, LA_CSR_SAVE1
 
 	la.pcrel	$t0, pagetable_l1		/* kernel L1 (devmap shares its L0 slot) */
 	la.pcrel	$t1, pagetable_l2_devmap	/* L2 table to fill */
@@ -166,10 +166,10 @@ pagetables:
 
 	/* setup tlbrentry */
 	la.pcrel	$t0, handle_tlbrefill
-	csrwr		$t0, LOONGARCH_CSR_TLBRENTRY
+	csrwr		$t0, LA_CSR_TLBRENTRY
 
 	/* setup exception */
-	csrrd		$t0, LOONGARCH_CSR_ECFG
+	csrrd		$t0, LA_CSR_ECFG
 	li.d		$t1, 0x70000
 	andn		$t0, $t0, $t1
 	/* enable timer and ipi */
@@ -179,7 +179,7 @@ pagetables:
 	slli.d		$t2, $t2, INT_IPI
 	or		$t1, $t1, $t2
 	or		$t0, $t0, $t1
-	csrwr		$t0, LOONGARCH_CSR_ECFG
+	csrwr		$t0, LA_CSR_ECFG
 
 	/* flush tlb (global) */
 	invtlb		0, $zero, $zero
@@ -193,23 +193,23 @@ pagetables:
 
 	/* Enable PG */
         li.w            $t0, 0xb0                # PLV=0, IE=0, PG=1
-        csrwr           $t0, LOONGARCH_CSR_CRMD
+        csrwr           $t0, LA_CSR_CRMD
 
 	/* jump to virtual address space */
 	jirl		$zero, $t5, 0
 
 virtdone:
 
-	li.d            $t0, 0x8000000000000001 /* CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
-	csrwr           $t0, LOONGARCH_CSR_DMWIN0
+	li.d            $t0, 0x8000000000000001 /* LA_CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
+	csrwr           $t0, LA_CSR_DMWIN0
 
 	/*
 	 * Disable SFB (Store Fill Buffer) for 4KB page size to avoid
 	 * SFB cache alias / store-merging corruption on LA464 (3A5000).
 	 */
 	li.d		$t0, 0
-	li.d		$t1, CSR_STFILL
-	csrxchg		$t0, $t1, LOONGARCH_CSR_IMPCTL1
+	li.d		$t1, LA_CSR_STFILL
+	csrxchg		$t0, $t1, LA_CSR_IMPCTL1
 
 	la.pcrel	$t0, Lbss
         ld.d		$t0, $t0, 0         # clear .bss
@@ -222,7 +222,7 @@ virtdone:
         bne             $t0, $t1, 1b
 
         /* KSave4 used for percpu base, initialized as 0 */
-        csrwr           $zero, PERCPU_BASE_KS
+        csrwr           $zero, PERCPU_BASE_KSAVE
         /* GPR21 used for percpu base (runtime), initialized as 0 */
         move            $r21, $zero
 
@@ -238,7 +238,7 @@ virtdone:
 	/* fill bootparams */
 	la.pcrel	$t0, initstack
 	st.d		$t0, $sp, LOONGARCH_BOOTPARAMS_KERN_STACK
-	csrrd		$s1, LOONGARCH_CSR_KS0
+	csrrd		$s1, LA_CSR_SAVE0
 	st.d		$s1, $sp, LOONGARCH_BOOTPARAMS_KERN_PHYS
 	st.d		$s2, $sp, LOONGARCH_BOOTPARAMS_KERN_PGD
 	st.d		$a0, $sp, LOONGARCH_BOOTPARAMS_MODULEP
@@ -246,7 +246,7 @@ virtdone:
 	/* disable id map */
 	li.d		$t0, PAGE_SIZE
 	sub.d		$s2, $s2, $t0
-	csrwr		$s2, LOONGARCH_CSR_PGDL		/* disable low half identity map*/
+	csrwr		$s2, LA_CSR_PGDL		/* disable low half identity map*/
 
 	move	$a0, $sp
 	bl	_C_LABEL(initloongarch) /* Off we go */
@@ -307,7 +307,7 @@ create_pagetables_to_l2:
 	srli.d		$t6, $t4, L2_SHIFT	/* L2 count */
 	add.d		$t6, $t6, $t5		/* t6 => map end idex */
 
-	csrrd		$a2, LOONGARCH_CSR_KS1	/* memory atrribute */
+	csrrd		$a2, LA_CSR_SAVE1	/* memory atrribute */
 	li.d		$a3, PTE_SIZE
 	mul.d		$a4, $t5, $a3		/* L2 slot */
 	srli.d		$t4, $t3, L2_SHIFT
@@ -344,32 +344,32 @@ create_pagetables_to_l2:
 
 	.align 12
 handle_tlbrefill:
-	csrwr	$t0, LOONGARCH_CSR_TLBRSAVE
+	csrwr	$t0, LA_CSR_TLBRSAVE
 	/* KS0..KS4 may still belong to an interrupted normal exception. */
-	csrrd	$t0, LOONGARCH_CSR_PRCFG1
-	andi	$t0, $t0, CSR_CONF1_KSNUM
+	csrrd	$t0, LA_CSR_PRCFG1
+	andi	$t0, $t0, LA_CSR_PRCFG1_SAVENUM_MASK
 	sltui	$t0, $t0, 6
 	bnez	$t0, .Lrefill_legacy_walk
-	csrwr	$t1, LOONGARCH_CSR_KS5
-	csrrd	$t0, LOONGARCH_CSR_PGD
+	csrwr	$t1, LA_CSR_SAVE5
+	csrrd	$t0, LA_CSR_PGD
 	refill_soft_directory 3
 	refill_soft_directory 2
 	refill_soft_directory 1
 	ldpte	$t0, 0
 	ldpte	$t0, 1
 	tlbfill
-	csrrd	$t1, LOONGARCH_CSR_KS5
-	csrrd	$t0, LOONGARCH_CSR_TLBRSAVE
+	csrrd	$t1, LA_CSR_SAVE5
+	csrrd	$t0, LA_CSR_TLBRSAVE
 	ertn
 .Lrefill_legacy_walk:
-	csrrd	$t0, LOONGARCH_CSR_PGD
+	csrrd	$t0, LA_CSR_PGD
 	lddir	$t0, $t0, 3
 	lddir	$t0, $t0, 2
 	lddir	$t0, $t0, 1
 	ldpte	$t0, 0
 	ldpte	$t0, 1
 	tlbfill
-	csrrd	$t0, LOONGARCH_CSR_TLBRSAVE
+	csrrd	$t0, LA_CSR_TLBRSAVE
 	ertn
 
 	.align  4
@@ -461,7 +461,7 @@ ENTRY(mpentry)
 
 	/* disable PG */
 	li.w            $t0, 0xa8               # PLV=0, IE=0, PG=0, DA=1
-	csrwr		$t0, LOONGARCH_CSR_CRMD
+	csrwr		$t0, LA_CSR_CRMD
 
 	/* setup kernel pagetable */
 	setup_page_table 0
@@ -471,18 +471,18 @@ ENTRY(mpentry)
 	li.d	$t1, 0xFFFF000000000000
 	and	$t0, $t0, $t1
 	ori	$t0, $t0, (1 << 4 | 1)
-	csrwr	$t0, LOONGARCH_CSR_DMWIN0
+	csrwr	$t0, LA_CSR_DMWIN0
 
 	/* setup tlbrentry */
 	la.pcrel	$t0, handle_tlbrefill
-	csrwr		$t0, LOONGARCH_CSR_TLBRENTRY
+	csrwr		$t0, LA_CSR_TLBRENTRY
 
 	/*
 	 * Configure ECFG to enable timer and IPI interrupts.
 	 * Global interrupts are disabled (CRMD.IE=0) so these will not
 	 * fire until enabled in init_secondary().
 	 */
-	csrrd		$t0, LOONGARCH_CSR_ECFG
+	csrrd		$t0, LA_CSR_ECFG
 	li.d		$t1, 0x70000
 	andn		$t0, $t0, $t1
 	li.d		$t1, 0x1
@@ -491,7 +491,7 @@ ENTRY(mpentry)
 	slli.d		$t2, $t2, INT_IPI
 	or		$t1, $t1, $t2
 	or		$t0, $t0, $t1
-	csrwr		$t0, LOONGARCH_CSR_ECFG
+	csrwr		$t0, LA_CSR_ECFG
 
 	/* flush tlb (global) */
 	invtlb		0, $zero, $zero
@@ -505,7 +505,7 @@ ENTRY(mpentry)
 
 	/* Enable PG */
         li.w            $t0, 0xb0                # PLV=0, IE=0, PG=1
-        csrwr           $t0, LOONGARCH_CSR_CRMD
+        csrwr           $t0, LA_CSR_CRMD
 
 	/* jump to virtual address space */
 	jirl		$zero, $t5, 0
@@ -514,22 +514,22 @@ svirtdone:
 
 	/* remove DMW0 */
 	li.d		$t0, 0
-	csrwr		$t0, LOONGARCH_CSR_DMWIN0
+	csrwr		$t0, LA_CSR_DMWIN0
 
 	/* for uart */
-	li.d            $t0, 0x8000000000000001 /* CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
-	csrwr           $t0, LOONGARCH_CSR_DMWIN0
+	li.d            $t0, 0x8000000000000001 /* LA_CSR_DMW0_INIT: DMW0 VSEG=0x8000, PLV0 */
+	csrwr           $t0, LA_CSR_DMWIN0
 
 	/*
 	 * Disable SFB (Store Fill Buffer) for 4KB page size to avoid
 	 * SFB cache alias / store-merging corruption on LA464 (3A5000).
 	 */
 	li.d		$t0, 0
-	li.d		$t1, CSR_STFILL
-	csrxchg		$t0, $t1, LOONGARCH_CSR_IMPCTL1
+	li.d		$t1, LA_CSR_STFILL
+	csrxchg		$t0, $t1, LA_CSR_IMPCTL1
 
 	/* get cpuid, pass to init_secondary */
-	csrrd	$a0, LOONGARCH_CSR_CPUID
+	csrrd	$a0, LA_CSR_CPUID
 	andi	$a0, $a0, 0x3ff
 
 	/*

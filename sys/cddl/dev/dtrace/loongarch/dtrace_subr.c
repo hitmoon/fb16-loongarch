@@ -165,14 +165,14 @@ dtrace_trap(struct trapframe *frame, u_int type)
 	 */
 	if ((cpu_core[curcpu].cpuc_dtrace_flags & CPU_DTRACE_NOFAULT) != 0) {
 		switch (type) {
-		case EXCCODE_TLBL:
-		case EXCCODE_TLBS:
-		case EXCCODE_TLBI:
-		case EXCCODE_TLBM:
-		case EXCCODE_TLBNR:
-		case EXCCODE_TLBNX:
-		case EXCCODE_TLBPE:
-		case EXCCODE_ADE:
+		case ECODE_PIL:
+		case ECODE_PIS:
+		case ECODE_PIF:
+		case ECODE_PME:
+		case ECODE_PNR:
+		case ECODE_PNX:
+		case ECODE_PPI:
+		case ECODE_ADE:
 			/* Flag a bad address. */
 			cpu_core[curcpu].cpuc_dtrace_flags |= CPU_DTRACE_BADADDR;
 			cpu_core[curcpu].cpuc_dtrace_illval = frame->tf_badvaddr;
@@ -183,7 +183,7 @@ dtrace_trap(struct trapframe *frame, u_int type)
 			 */
 			frame->tf_era += INSN_SIZE;
 			return (1);
-		case EXCCODE_ALE:
+		case ECODE_ALE:
 			/* Flag a bad alignment. */
 			cpu_core[curcpu].cpuc_dtrace_flags |= CPU_DTRACE_BADALIGN;
 			cpu_core[curcpu].cpuc_dtrace_illval = frame->tf_badvaddr;

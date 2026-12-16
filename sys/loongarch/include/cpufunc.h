@@ -46,22 +46,22 @@ intr_disable(void)
 	 *   $rd = old_csr
 	 * $rj is the bitmask of fields to modify.
 	 * $rd provides the new values for those fields.
-	 * To clear IE: $rj = CSR_CRMD_IE (modify only IE),
+	 * To clear IE: $rj = LA_CSR_CRMD_IE (modify only IE),
 	 *               $rd bit 2 = 0 (clear IE).
 	 * Use $rd = 1 instead of 0 to avoid $r0 allocation,
-	 * since bit 2 is what matters and 1 & CSR_CRMD_IE = 0.
+	 * since bit 2 is what matters and 1 & LA_CSR_CRMD_IE = 0.
 	 * The old CRMD value is returned so IE state can be restored.
 	 */
 	uint32_t val = 1;
-	uint32_t mask = CSR_CRMD_IE;
+	uint32_t mask = LA_CSR_CRMD_IE;
 
 	__asm__ __volatile__(
 	    "csrxchg %[val], %[mask], %[reg]\n\t"
 	    : [val] "+r" (val)
-	    : [mask] "r" (mask), [reg] "i" (LOONGARCH_CSR_CRMD)
+	    : [mask] "r" (mask), [reg] "i" (LA_CSR_CRMD)
 	    : "memory");
 
-	return (val & (CSR_CRMD_IE));
+	return (val & (LA_CSR_CRMD_IE));
 }
 
 static __inline void
@@ -71,24 +71,24 @@ intr_restore(register_t s)
 	 * csrxchg $rd, $rj, csr:
 	 *   new_csr = ($rd & $rj) | (old_csr & ~$rj)
 	 *   $rd = old_csr
-	 * $rj = CSR_CRMD_IE: modify only the IE bit.
+	 * $rj = LA_CSR_CRMD_IE: modify only the IE bit.
 	 * $rd = (s | 1): IE bit from s, ORed with 1 to
 	 *   ensure $rd is never 0 (csrxchg forbids $r0).
 	 */
 	uint32_t val = ((uint32_t)s) | 1;
-	uint32_t mask = CSR_CRMD_IE;
+	uint32_t mask = LA_CSR_CRMD_IE;
 
 	__asm__ __volatile__(
 	    "csrxchg %[val], %[mask], %[reg]\n\t"
 	    : [val] "+r" (val)
-	    : [mask] "r" (mask), [reg] "i" (LOONGARCH_CSR_CRMD)
+	    : [mask] "r" (mask), [reg] "i" (LA_CSR_CRMD)
 	    : "memory");
 }
 
 static __inline void
 intr_enable(void)
 {
-  intr_restore(CSR_CRMD_IE);
+  intr_restore(LA_CSR_CRMD_IE);
 }
 
 static __inline void

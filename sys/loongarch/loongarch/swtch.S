@@ -43,8 +43,8 @@
 .endm
 
 .macro __fpe_state_save p
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t1, $t0, CSR_EUEN_FPEN
+	csrrd	$t0, LA_CSR_EUEN
+	andi	$t1, $t0, LA_CSR_EUEN_FPE
 	beqz	$t1, 89f
 
 	movfcsr2gr $t3, $fcsr0
@@ -68,9 +68,9 @@
 	bstrins.d $t2, $t3, 0x3f, 0x38
 	st.d	$t2, \p, PCB_FCC
 
-	andi	$t1, $t0, CSR_EUEN_LASXEN
+	andi	$t1, $t0, LA_CSR_EUEN_ASXE
 	bnez	$t1, 82f
-	andi	$t1, $t0, CSR_EUEN_LSXEN
+	andi	$t1, $t0, LA_CSR_EUEN_SXE
 	bnez	$t1, 81f
 
 	fst.d	$fa0, \p, (PCB_VREGS + 0 * 32)
@@ -120,14 +120,14 @@
 
 .macro __fpe_state_load p
 	ld.d	$t1, \p, PCB_FPFLAGS
-	andi	$t1, $t1, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
-	csrrd	$t0, LOONGARCH_CSR_EUEN
-	andi	$t2, $t0, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	andi	$t1, $t1, (LA_CSR_EUEN_FPE | LA_CSR_EUEN_SXE | LA_CSR_EUEN_ASXE)
+	csrrd	$t0, LA_CSR_EUEN
+	andi	$t2, $t0, (LA_CSR_EUEN_FPE | LA_CSR_EUEN_SXE | LA_CSR_EUEN_ASXE)
 	beq	$t2, $t1, 90f
-	li.d	$t3, (CSR_EUEN_FPEN | CSR_EUEN_LSXEN | CSR_EUEN_LASXEN)
+	li.d	$t3, (LA_CSR_EUEN_FPE | LA_CSR_EUEN_SXE | LA_CSR_EUEN_ASXE)
 	andn	$t0, $t0, $t3
 	or	$t0, $t0, $t1
-	csrwr	$t0, LOONGARCH_CSR_EUEN
+	csrwr	$t0, LA_CSR_EUEN
 90:
 	beqz	$t1, 99f
 
@@ -152,9 +152,9 @@
 	bstrpick.d $t2, $t0, 63, 56
 	movgr2cf $fcc7, $t2
 
-	andi	$t2, $t1, CSR_EUEN_LASXEN
+	andi	$t2, $t1, LA_CSR_EUEN_ASXE
 	bnez	$t2, 92f
-	andi	$t2, $t1, CSR_EUEN_LSXEN
+	andi	$t2, $t1, LA_CSR_EUEN_SXE
 	bnez	$t2, 91f
 
 	fld.d	$fa0, \p, (PCB_VREGS + 0 * 32)
@@ -233,8 +233,8 @@ ENTRY(fpe_state_clear)
 	 * for the current thread.  Accessing FPU registers with FPU
 	 * disabled raises exception 0xf.
 	 */
-	csrrd	$t1, LOONGARCH_CSR_EUEN
-	andi	$t1, $t1, CSR_EUEN_FPEN
+	csrrd	$t1, LA_CSR_EUEN
+	andi	$t1, $t1, LA_CSR_EUEN_FPE
 	beqz	$t1, 1f
 
 	li.w	$t0, 0
@@ -412,16 +412,16 @@ ENTRY(fork_trampoline)
 	 * register restore.
 	 */
 	li.d	$t0, 1
-	li.d	$t1, CSR_CRMD_IE
-	csrxchg	$t0, $t1, LOONGARCH_CSR_CRMD
+	li.d	$t1, LA_CSR_CRMD_IE
+	csrxchg	$t0, $t1, LA_CSR_CRMD
 
 	/* Restore exception program counter */
 	ld.d	$t0, $sp, TF_ERA
-	csrwr	$t0, LOONGARCH_CSR_ERA
+	csrwr	$t0, LA_CSR_ERA
 
 	/* Restore PRMD */
 	ld.d	$t0, $sp, TF_PRMD
-	csrwr	$t0, LOONGARCH_CSR_PRMD
+	csrwr	$t0, LA_CSR_PRMD
 
 	/* Restore the registers */
 	/* t0 and t1 will be used later */

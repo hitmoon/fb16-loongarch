@@ -77,10 +77,10 @@ la_size_bits(u_int size)
 {
 
 	switch (size) {
-	case 1:		return (CSR_DBC_LEN_1);
-	case 2:		return (CSR_DBC_LEN_2);
-	case 4:		return (CSR_DBC_LEN_4);
-	default:	return (CSR_DBC_LEN_8);
+	case 1:		return (LA_CSR_DBC_LEN_1);
+	case 2:		return (LA_CSR_DBC_LEN_2);
+	case 4:		return (LA_CSR_DBC_LEN_4);
+	default:	return (LA_CSR_DBC_LEN_8);
 	}
 }
 
@@ -91,10 +91,10 @@ la_size_bits(u_int size)
  */
 #define	DB_SLOT_WRITE(n)					\
 	case (n):						\
-		csr_write64(addr, LOONGARCH_CSR_DB##n##ADDR);	\
-		csr_write64(0,    LOONGARCH_CSR_DB##n##MASK);	\
-		csr_write64(ctrl, LOONGARCH_CSR_DB##n##CTRL);	\
-		csr_write64(asid, LOONGARCH_CSR_DB##n##ASID);	\
+		la_csr_write64(addr, LA_CSR_DB##n##ADDR);	\
+		la_csr_write64(0,    LA_CSR_DB##n##MASK);	\
+		la_csr_write64(ctrl, LA_CSR_DB##n##CTRL);	\
+		la_csr_write64(asid, LA_CSR_DB##n##ASID);	\
 		break
 
 static void
@@ -120,10 +120,10 @@ la_db_program(unsigned slot, uint64_t addr, uint64_t ctrl, uint64_t asid)
  */
 #define	IB_SLOT_WRITE(n)					\
 	case (n):						\
-		csr_write64(addr, LOONGARCH_CSR_IB##n##ADDR);	\
-		csr_write64(0,    LOONGARCH_CSR_IB##n##MASK);	\
-		csr_write64(ctrl, LOONGARCH_CSR_IB##n##CTRL);	\
-		csr_write64(asid, LOONGARCH_CSR_IB##n##ASID);	\
+		la_csr_write64(addr, LA_CSR_IB##n##ADDR);	\
+		la_csr_write64(0,    LA_CSR_IB##n##MASK);	\
+		la_csr_write64(ctrl, LA_CSR_IB##n##CTRL);	\
+		la_csr_write64(asid, LA_CSR_IB##n##ASID);	\
 		break
 
 static void
@@ -149,11 +149,11 @@ la_watch_init(void)
 	uint64_t crmd;
 	unsigned i;
 
-	la_watch_slots = csr_read64(LOONGARCH_CSR_MWPC) & CSR_MWPC_SLOTS;
+	la_watch_slots = la_csr_read64(LA_CSR_MWPC) & LA_CSR_MWPC_SLOTS;
 	if (la_watch_slots == 0 || la_watch_slots > LA_WATCH_NSLOTS)
 		la_watch_slots = LA_WATCH_NSLOTS;
 
-	la_ib_slots = csr_read64(LOONGARCH_CSR_FWPC) & CSR_MWPC_SLOTS;
+	la_ib_slots = la_csr_read64(LA_CSR_FWPC) & LA_CSR_MWPC_SLOTS;
 	if (la_ib_slots == 0 || la_ib_slots > LA_WATCH_NSLOTS)
 		la_ib_slots = LA_WATCH_NSLOTS;
 
@@ -164,8 +164,8 @@ la_watch_init(void)
 	PCPU_SET(watch_armed, 0);
 
 	/* Global watchpoint enable (user mode is gated per-thread via PWE). */
-	crmd = csr_read64(LOONGARCH_CSR_CRMD);
-	csr_write64(crmd | CSR_CRMD_WE, LOONGARCH_CSR_CRMD);
+	crmd = la_csr_read64(LA_CSR_CRMD);
+	la_csr_write64(crmd | LA_CSR_CRMD_WE, LA_CSR_CRMD);
 
 	printf("la_watch: %u data watchpoint + %u instruction breakpoint "
 	    "slot(s), CRMD.WE enabled\n", la_watch_slots, la_ib_slots);
@@ -231,22 +231,22 @@ la_watch_load(struct thread *td)
 	 * stepping, disarm IB0 only if it was previously armed on this CPU.
 	 */
 	if (want_ib0) {
-		csr_write64(td->td_md.md_ss_addr, LOONGARCH_CSR_IB0ADDR);
-		csr_write64(~0ULL, LOONGARCH_CSR_IB0MASK);
-		csr_write64(CSR_DBC_PLV3, LOONGARCH_CSR_IB0CTRL);
-		csr_write64(0, LOONGARCH_CSR_IB0ASID);
-		csr_write64(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
+		la_csr_write64(td->td_md.md_ss_addr, LA_CSR_IB0ADDR);
+		la_csr_write64(~0ULL, LA_CSR_IB0MASK);
+		la_csr_write64(LA_CSR_DBC_PLV3, LA_CSR_IB0CTRL);
+		la_csr_write64(0, LA_CSR_IB0ASID);
+		la_csr_write64(LA_CSR_FWPS_SKIP, LA_CSR_FWPS);
 		new_armed |= LA_WATCH_IB0_BIT;
 	} else if ((armed & LA_WATCH_IB0_BIT) != 0) {
-		csr_write64(0, LOONGARCH_CSR_IB0CTRL);
+		la_csr_write64(0, LA_CSR_IB0CTRL);
 	}
 
 	PCPU_SET(watch_armed, new_armed);
 }
 
 /*
- * EXCCODE_WATCH handler.  tf_era is the faulting access instruction.
- * LoongArch hardware does not update CSR.BADV on EXCCODE_WATCH, so the
+ * ECODE_WPE handler.  tf_era is the faulting access instruction.
+ * LoongArch hardware does not update CSR.BADV on ECODE_WPE, so the
  * watched data address is taken from the firing slot's saved addr in
  * td->td_md.md_watch.  Disable each firing slot in hardware and in the
  * thread image (fire-once), then deliver SIGTRAP/TRAP_TRACE with
@@ -261,19 +261,19 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 	bool data_fired, fired;
 	void *addr;
 
-	mwps = csr_read64(LOONGARCH_CSR_MWPS);
+	mwps = la_csr_read64(LA_CSR_MWPS);
 	if (mwps != 0)
-		csr_write64(mwps, LOONGARCH_CSR_MWPS);	/* W1C */
+		la_csr_write64(mwps, LA_CSR_MWPS);	/* W1C */
 
 	addr = NULL;
 	data_fired = false;
 	fired = false;
 
 	/* Single-step via IB0 + FWPS.SKIP (instruction fetch watchpoint). */
-	fwps = csr_read64(LOONGARCH_CSR_FWPS);
+	fwps = la_csr_read64(LA_CSR_FWPS);
 	if ((fwps & 0x1ul) != 0) {
-		csr_write64(fwps & 0xfful, LOONGARCH_CSR_FWPS);	/* W1C */
-		csr_write64(0, LOONGARCH_CSR_IB0CTRL);
+		la_csr_write64(fwps & 0xfful, LA_CSR_FWPS);	/* W1C */
+		la_csr_write64(0, LA_CSR_IB0CTRL);
 		PCPU_SET(watch_armed, PCPU_GET(watch_armed) &
 		    ~LA_WATCH_IB0_BIT);
 		td->td_md.md_ss_active = 0;
@@ -310,7 +310,7 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 	ksi.ksi_signo = SIGTRAP;
 	ksi.ksi_code = TRAP_TRACE;
 	ksi.ksi_addr = addr;
-	ksi.ksi_trapno = EXCCODE_WATCH;
+	ksi.ksi_trapno = ECODE_WPE;
 	trapsignal(td, &ksi);
 }
 
@@ -348,8 +348,8 @@ sysctl_la_watch_arm(SYSCTL_HANDLER_ARGS)
 	if (error != 0 || req->newptr == NULL)
 		return (error);
 
-	mode_bits = (la_cfg_mode & 1 ? CSR_DBC_LOADEN : 0) |
-	    (la_cfg_mode & 2 ? CSR_DBC_STOREEN : 0);
+	mode_bits = (la_cfg_mode & 1 ? LA_CSR_DBC_LOADEN : 0) |
+	    (la_cfg_mode & 2 ? LA_CSR_DBC_STOREEN : 0);
 	if (mode_bits == 0)
 		return (EINVAL);
 	sizeb = la_size_bits(la_cfg_size);
@@ -364,7 +364,7 @@ sysctl_la_watch_arm(SYSCTL_HANDLER_ARGS)
 		if (val) {
 			td2->td_md.md_watch.slot[0].addr = la_cfg_va;
 			td2->td_md.md_watch.slot[0].ctrl =
-			    CSR_DBC_PLV3 | mode_bits | sizeb;
+			    LA_CSR_DBC_PLV3 | mode_bits | sizeb;
 			td2->td_md.md_watch.active_mask |= 1u;
 		} else {
 			td2->td_md.md_watch.slot[0].addr = 0;
@@ -410,10 +410,10 @@ la_access_bits(int access)
 {
 
 	switch (access) {
-	case KDB_DBG_ACCESS_R:	return (CSR_DBC_LOADEN);
-	case KDB_DBG_ACCESS_W:	return (CSR_DBC_STOREEN);
-	case KDB_DBG_ACCESS_RW:	return (CSR_DBC_LOADEN |
-				CSR_DBC_STOREEN);
+	case KDB_DBG_ACCESS_R:	return (LA_CSR_DBC_LOADEN);
+	case KDB_DBG_ACCESS_W:	return (LA_CSR_DBC_STOREEN);
+	case KDB_DBG_ACCESS_RW:	return (LA_CSR_DBC_LOADEN |
+				LA_CSR_DBC_STOREEN);
 	default:		return (0);
 	}
 }
@@ -434,7 +434,7 @@ kdb_cpu_set_watchpoint(vm_offset_t addr, vm_size_t size, int access)
 	if (i == la_watch_slots)
 		return (EBUSY);
 
-	ctrl = CSR_DBC_PLV0 | mode | la_size_bits(size);
+	ctrl = LA_CSR_DBC_PLV0 | mode | la_size_bits(size);
 	la_kern_watch[i].addr = addr;
 	la_kern_watch[i].size = size;
 	la_kern_watch[i].ctrl = ctrl;
@@ -443,7 +443,7 @@ kdb_cpu_set_watchpoint(vm_offset_t addr, vm_size_t size, int access)
 	la_db_program(i, addr, ctrl, 0);	/* ASID 0 = don't-care */
 
 	if (la_kern_narmed++ == 0 && kdb_frame != NULL)
-		kdb_frame->tf_prmd |= CSR_PRMD_PWE;
+		kdb_frame->tf_prmd |= LA_CSR_PRMD_PWE;
 	return (0);
 }
 
@@ -465,7 +465,7 @@ kdb_cpu_clr_watchpoint(vm_offset_t addr, vm_size_t size)
 			la_kern_narmed--;
 		if (la_kern_narmed == 0 && la_kern_hbreak_count == 0 &&
 		    kdb_frame != NULL)
-			kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
+			kdb_frame->tf_prmd &= ~LA_CSR_PRMD_PWE;
 		return (0);
 	}
 	return (EINVAL);
@@ -488,12 +488,12 @@ kdb_cpu_set_breakpoint(vm_offset_t addr)
 		return (EBUSY);
 
 	la_kern_hbreak[i].addr = addr;
-	la_kern_hbreak[i].ctrl = CSR_DBC_PLV0;
-	la_ib_program(i, addr, CSR_DBC_PLV0, 0);
+	la_kern_hbreak[i].ctrl = LA_CSR_DBC_PLV0;
+	la_ib_program(i, addr, LA_CSR_DBC_PLV0, 0);
 	la_kern_hbreak_count++;
 
 	if (kdb_frame != NULL)
-		kdb_frame->tf_prmd |= CSR_PRMD_PWE;
+		kdb_frame->tf_prmd |= LA_CSR_PRMD_PWE;
 	return (0);
 }
 
@@ -512,7 +512,7 @@ kdb_cpu_clr_breakpoint(vm_offset_t addr)
 			la_kern_hbreak_count--;
 		if (la_kern_narmed == 0 && la_kern_hbreak_count == 0 &&
 		    kdb_frame != NULL)
-			kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
+			kdb_frame->tf_prmd &= ~LA_CSR_PRMD_PWE;
 		return (0);
 	}
 	return (EINVAL);
@@ -531,9 +531,9 @@ la_watch_kern_handler(struct trapframe *frame)
 	int code;
 
 	code = LA_WATCH_TRAP_NONE;
-	mwps = csr_read64(LOONGARCH_CSR_MWPS);
+	mwps = la_csr_read64(LA_CSR_MWPS);
 	if (mwps != 0)
-		csr_write64(mwps, LOONGARCH_CSR_MWPS);	/* W1C */
+		la_csr_write64(mwps, LA_CSR_MWPS);	/* W1C */
 
 	/*
 	 * Fetch watchpoints (instruction breakpoints / single-step).  Clear the
@@ -541,11 +541,11 @@ la_watch_kern_handler(struct trapframe *frame)
 	 * instruction-breakpoint slots are managed by DDB, which clears and
 	 * re-arms them around the step-over (db_restart_at_pc).
 	 */
-	fwps = csr_read64(LOONGARCH_CSR_FWPS);
+	fwps = la_csr_read64(LA_CSR_FWPS);
 	if (fwps != 0) {
-		csr_write64(fwps & 0xfful, LOONGARCH_CSR_FWPS);	/* W1C */
+		la_csr_write64(fwps & 0xfful, LA_CSR_FWPS);	/* W1C */
 		if ((fwps & 0x1ul) != 0) {
-			csr_write64(0, LOONGARCH_CSR_IB0CTRL);
+			la_csr_write64(0, LA_CSR_IB0CTRL);
 			PCPU_SET(watch_armed, PCPU_GET(watch_armed) &
 			    ~LA_WATCH_IB0_BIT);
 			code |= LA_WATCH_TRAP_SSTEP;
@@ -571,9 +571,9 @@ la_watch_kern_handler(struct trapframe *frame)
 	}
 
 	if (la_kern_narmed > 0 || la_kern_hbreak_count > 0)
-		frame->tf_prmd |= CSR_PRMD_PWE;
+		frame->tf_prmd |= LA_CSR_PRMD_PWE;
 	else
-		frame->tf_prmd &= ~CSR_PRMD_PWE;
+		frame->tf_prmd &= ~LA_CSR_PRMD_PWE;
 
 	if ((code & LA_WATCH_TRAP_DATA) != 0)
 		printf("KWATCH HIT: badvaddr=%#lx era=%#lx MWPS=%#lx "
@@ -586,7 +586,7 @@ la_watch_kern_handler(struct trapframe *frame)
 
 /*
  * DDB single-step: arm IB0 (PLV0) with wildcard mask (~0ULL) and set FWPS.SKIP
- * so the current instruction executes once before EXCCODE_WATCH traps on the
+ * so the current instruction executes once before ECODE_WPE traps on the
  * immediately following instruction.
  * tf_prmd.PWE is set so CRMD.WE re-enables in kernel mode on ertn.
  */
@@ -596,24 +596,24 @@ kdb_cpu_set_singlestep(void)
 
 	if (kdb_frame == NULL)
 		return;
-	csr_write64(kdb_frame->tf_era, LOONGARCH_CSR_IB0ADDR);
-	csr_write64(~0ULL, LOONGARCH_CSR_IB0MASK);
-	csr_write64(CSR_DBC_PLV0, LOONGARCH_CSR_IB0CTRL);
-	csr_write64(0, LOONGARCH_CSR_IB0ASID);
-	csr_write64(CSR_FWPS_SKIP, LOONGARCH_CSR_FWPS);
+	la_csr_write64(kdb_frame->tf_era, LA_CSR_IB0ADDR);
+	la_csr_write64(~0ULL, LA_CSR_IB0MASK);
+	la_csr_write64(LA_CSR_DBC_PLV0, LA_CSR_IB0CTRL);
+	la_csr_write64(0, LA_CSR_IB0ASID);
+	la_csr_write64(LA_CSR_FWPS_SKIP, LA_CSR_FWPS);
 	PCPU_SET(watch_armed, PCPU_GET(watch_armed) | LA_WATCH_IB0_BIT);
-	kdb_frame->tf_prmd |= CSR_PRMD_PWE;
+	kdb_frame->tf_prmd |= LA_CSR_PRMD_PWE;
 }
 
 void
 kdb_cpu_clear_singlestep(void)
 {
 
-	csr_write64(0, LOONGARCH_CSR_IB0CTRL);
+	la_csr_write64(0, LA_CSR_IB0CTRL);
 	PCPU_SET(watch_armed, PCPU_GET(watch_armed) & ~LA_WATCH_IB0_BIT);
 	if (kdb_frame != NULL && la_kern_narmed == 0 &&
 	    la_kern_hbreak_count == 0)
-		kdb_frame->tf_prmd &= ~CSR_PRMD_PWE;
+		kdb_frame->tf_prmd &= ~LA_CSR_PRMD_PWE;
 }
 
 void
@@ -647,11 +647,11 @@ la_watch_sync_kern(void)
 	}
 
 	tf = curthread->td_intr_frame;
-	if (tf != NULL && (tf->tf_prmd & CSR_PRMD_PPLV) == 0) {
+	if (tf != NULL && (tf->tf_prmd & LA_CSR_PRMD_PPLV_MASK) == 0) {
 		if (la_kern_narmed > 0 || la_kern_hbreak_count > 0)
-			tf->tf_prmd |= CSR_PRMD_PWE;
+			tf->tf_prmd |= LA_CSR_PRMD_PWE;
 		else
-			tf->tf_prmd &= ~CSR_PRMD_PWE;
+			tf->tf_prmd &= ~LA_CSR_PRMD_PWE;
 	}
 }
 

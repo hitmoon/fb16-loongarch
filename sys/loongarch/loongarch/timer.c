@@ -84,16 +84,16 @@ loongarch_timer_et_start(struct eventtimer *et, sbintime_t first,
 		counts = ((uint32_t)et->et_frequency * period) >> 32;
 	}
 
-	counts &= CSR_TCFG_VAL;
-	val = counts | CSR_TCFG_EN;
+	counts &= LA_CSR_TCFG_VAL;
+	val = counts | LA_CSR_TCFG_EN;
 
 	if (period) {
-		val |= CSR_TCFG_PERIOD;
+		val |= LA_CSR_TCFG_PERIOD;
 	} else {
-		val &= ~CSR_TCFG_PERIOD;
+		val &= ~LA_CSR_TCFG_PERIOD;
 	}
 
-	csr_write64(val, LOONGARCH_CSR_TCFG);
+	la_csr_write64(val, LA_CSR_TCFG);
 
 	return (0);
 }
@@ -103,10 +103,10 @@ loongarch_timer_et_stop(struct eventtimer *et)
 {
 	uint64_t val;
 
-	val = csr_read64(LOONGARCH_CSR_TCFG);
+	val = la_csr_read64(LA_CSR_TCFG);
 	/* Disable timer */
-	val &= ~CSR_TCFG_EN;
-	csr_write64(val, LOONGARCH_CSR_TCFG);
+	val &= ~LA_CSR_TCFG_EN;
+	la_csr_write64(val, LA_CSR_TCFG);
 	return (0);
 }
 
@@ -118,7 +118,7 @@ loongarch_timer_intr(void *arg)
 	sc = (struct loongarch_timer_softc *)arg;
 
 	/* Clear the timer interrupt. */
-	csr_write32(1, LOONGARCH_CSR_TINTCLR);
+	la_csr_write32(1, LA_CSR_TINTCLR);
 
 	if (sc->et.et_active)
 		sc->et.et_event_cb(&sc->et, sc->et.et_arg);
@@ -133,11 +133,11 @@ loongarch_timer_get_timebase(device_t dev, uint32_t *freq)
 	uint32_t base_freq;
 	uint32_t cfm, cfd;
 
-	res = read_cpucfg(LOONGARCH_CPUCFG2);
-	if (!(res & CPUCFG2_LLFTP))
+	res = read_cpucfg(CPUCFG2);
+	if (!(res & CCFG2_LLFTP))
 		return (ENXIO);
-	base_freq = read_cpucfg(LOONGARCH_CPUCFG4);
-	res = read_cpucfg(LOONGARCH_CPUCFG5);
+	base_freq = read_cpucfg(CPUCFG4);
+	res = read_cpucfg(CPUCFG5);
 	cfm = res & 0xffff;
 	cfd = (res >> 16) & 0xffff;
 

@@ -12,8 +12,8 @@
 #include <machine/trap.h>
 #include <machine/watch.h>
 
-#define	T_BREAKPOINT	(EXCCODE_BP)
-#define	T_WATCHPOINT	(EXCCODE_WATCH)
+#define	T_BREAKPOINT	(ECODE_BRK)
+#define	T_WATCHPOINT	(ECODE_WPE)
 
 #define	HAS_HW_BREAKPOINT
 #define	NHBREAKPOINTS	4

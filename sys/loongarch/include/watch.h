@@ -30,7 +30,7 @@ struct la_watch_image {
 	__uint32_t		_pad;
 };
 
-/* Kernel EXCCODE_WATCH reason flags returned by la_watch_kern_handler(). */
+/* Kernel ECODE_WPE reason flags returned by la_watch_kern_handler(). */
 #define	LA_WATCH_TRAP_NONE	0
 #define	LA_WATCH_TRAP_SSTEP	(1 << 0)	/* IB0 single-step */
 #define	LA_WATCH_TRAP_HBREAK	(1 << 1)	/* IB1..IBn hw breakpoint */
