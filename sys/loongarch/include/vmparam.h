@@ -188,9 +188,9 @@
 				    DMW0_BASE_ADDRESS)
 #define	DMW0_TO_PHYS(va) ((vm_paddr_t)((va) & 0x0000ffffffffffffUL))
 
-/* 512 G of user space */
+/* 128 T of user space (LA48 lower half) */
 #define	VM_MIN_USER_ADDRESS		(0x00000000000UL)
-#define	VM_MAX_USER_ADDRESS		(0x08000000000UL)
+#define	VM_MAX_USER_ADDRESS		(0x800000000000UL)
 
 #define	VM_MINUSER_ADDRESS	(VM_MIN_USER_ADDRESS)
 #define	VM_MAXUSER_ADDRESS	(VM_MAX_USER_ADDRESS)
