@@ -143,3 +143,240 @@ ENTRY(_rtld_bind_start)
 	/* Call into the correct function */
 	jr	$t0
 END(_rtld_bind_start)
+
+/*
+ * uint64_t _rtld_tlsdesc_static(struct tlsdesc_entry *desc)
+ * Return the precomputed offset from $tp stored in desc->arg.
+ */
+ENTRY(_rtld_tlsdesc_static)
+	ld.d	$a0, $a0, 8
+	jr	$ra
+END(_rtld_tlsdesc_static)
+
+/*
+ * uint64_t _rtld_tlsdesc_undef(struct tlsdesc_entry *desc)
+ * For a weak undefined TLS symbol return desc->arg - $tp, so the caller's
+ * trailing add of $tp yields desc->arg.
+ */
+ENTRY(_rtld_tlsdesc_undef)
+	ld.d	$a0, $a0, 8
+	sub.d	$a0, $a0, $tp
+	jr	$ra
+END(_rtld_tlsdesc_undef)
+
+/*
+ * uint64_t _rtld_tlsdesc_dynamic(struct tlsdesc_entry *desc)
+ *
+ * LoongArch TLSDESC ABI requires preserving all registers except $a0 and $ra.
+ * Fast path checks dtv->dtv_gen == tls_data->dtv_gen and a non-NULL DTV slot;
+ * slow path saves the remaining caller-saved GPRs and FPRs and calls
+ * tls_get_addr_common(tcb, tls_index, tls_offs).
+ */
+ENTRY(_rtld_tlsdesc_dynamic)
+	/* Save fast-path scratch registers (16-byte aligned frame). */
+	addi.d	$sp, $sp, -32
+	.cfi_adjust_cfa_offset	32
+	st.d	$a1, $sp, 0
+	st.d	$t0, $sp, 8
+	st.d	$t1, $sp, 16
+	st.d	$t2, $sp, 24
+	.cfi_rel_offset	$a1, 0
+	.cfi_rel_offset	$t0, 8
+	.cfi_rel_offset	$t1, 16
+	.cfi_rel_offset	$t2, 24
+
+	ld.d	$a1, $a0, 8		/* tls_data = desc->data */
+	ld.d	$t0, $tp, -16		/* dtv = tcb->tcb_dtv ($tp - TLS_TCB_SIZE) */
+	ld.d	$t1, $t0, 0		/* dtv->dtv_gen */
+	ld.d	$t2, $a1, 0		/* tls_data->dtv_gen */
+	bne	$t1, $t2, 1f
+
+	ld.w	$t1, $a1, 8		/* tls_data->tls_index */
+	addi.d	$t1, $t1, 1		/* skip dtv_gen & dtv_size */
+	slli.d	$t1, $t1, 3
+	ldx.d	$t2, $t0, $t1		/* dtv->dtv_slots[index - 1].dtvs_tls */
+	beqz	$t2, 1f
+
+	ld.d	$t1, $a1, 16		/* tls_data->tls_offs */
+	add.d	$a0, $t2, $t1
+	sub.d	$a0, $a0, $tp
+
+	ld.d	$a1, $sp, 0
+	ld.d	$t0, $sp, 8
+	ld.d	$t1, $sp, 16
+	ld.d	$t2, $sp, 24
+	addi.d	$sp, $sp, 32
+	.cfi_adjust_cfa_offset	-32
+	jr	$ra
+
+	/* Slow path: preserve all remaining caller-saved GPRs and FPRs. */
+1:
+	addi.d	$sp, $sp, -(19 * 16)
+	.cfi_adjust_cfa_offset	(19 * 16)
+	st.d	$ra, $sp, (8 * 0)
+	st.d	$fp, $sp, (8 * 1)
+	st.d	$a2, $sp, (8 * 2)
+	st.d	$a3, $sp, (8 * 3)
+	st.d	$a4, $sp, (8 * 4)
+	st.d	$a5, $sp, (8 * 5)
+	st.d	$a6, $sp, (8 * 6)
+	st.d	$a7, $sp, (8 * 7)
+	st.d	$t3, $sp, (8 * 8)
+	st.d	$t4, $sp, (8 * 9)
+	st.d	$t5, $sp, (8 * 10)
+	st.d	$t6, $sp, (8 * 11)
+	st.d	$t7, $sp, (8 * 12)
+	st.d	$t8, $sp, (8 * 13)
+	.cfi_rel_offset	$ra, 0
+	.cfi_rel_offset	$fp, 8
+	.cfi_rel_offset	$a2, 16
+	.cfi_rel_offset	$a3, 24
+	.cfi_rel_offset	$a4, 32
+	.cfi_rel_offset	$a5, 40
+	.cfi_rel_offset	$a6, 48
+	.cfi_rel_offset	$a7, 56
+	.cfi_rel_offset	$t3, 64
+	.cfi_rel_offset	$t4, 72
+	.cfi_rel_offset	$t5, 80
+	.cfi_rel_offset	$t6, 88
+	.cfi_rel_offset	$t7, 96
+	.cfi_rel_offset	$t8, 104
+
+#if defined(__loongarch_double_float)
+	fst.d	$f0,  $sp, (8 * 14)
+	fst.d	$f1,  $sp, (8 * 15)
+	fst.d	$f2,  $sp, (8 * 16)
+	fst.d	$f3,  $sp, (8 * 17)
+	fst.d	$f4,  $sp, (8 * 18)
+	fst.d	$f5,  $sp, (8 * 19)
+	fst.d	$f6,  $sp, (8 * 20)
+	fst.d	$f7,  $sp, (8 * 21)
+	fst.d	$f8,  $sp, (8 * 22)
+	fst.d	$f9,  $sp, (8 * 23)
+	fst.d	$f10, $sp, (8 * 24)
+	fst.d	$f11, $sp, (8 * 25)
+	fst.d	$f12, $sp, (8 * 26)
+	fst.d	$f13, $sp, (8 * 27)
+	fst.d	$f14, $sp, (8 * 28)
+	fst.d	$f15, $sp, (8 * 29)
+	fst.d	$f16, $sp, (8 * 30)
+	fst.d	$f17, $sp, (8 * 31)
+	fst.d	$f18, $sp, (8 * 32)
+	fst.d	$f19, $sp, (8 * 33)
+	fst.d	$f20, $sp, (8 * 34)
+	fst.d	$f21, $sp, (8 * 35)
+	fst.d	$f22, $sp, (8 * 36)
+	fst.d	$f23, $sp, (8 * 37)
+#elif defined(__loongarch_single_float)
+	fst.s	$f0,  $sp, (8 * 14)
+	fst.s	$f1,  $sp, (8 * 15)
+	fst.s	$f2,  $sp, (8 * 16)
+	fst.s	$f3,  $sp, (8 * 17)
+	fst.s	$f4,  $sp, (8 * 18)
+	fst.s	$f5,  $sp, (8 * 19)
+	fst.s	$f6,  $sp, (8 * 20)
+	fst.s	$f7,  $sp, (8 * 21)
+	fst.s	$f8,  $sp, (8 * 22)
+	fst.s	$f9,  $sp, (8 * 23)
+	fst.s	$f10, $sp, (8 * 24)
+	fst.s	$f11, $sp, (8 * 25)
+	fst.s	$f12, $sp, (8 * 26)
+	fst.s	$f13, $sp, (8 * 27)
+	fst.s	$f14, $sp, (8 * 28)
+	fst.s	$f15, $sp, (8 * 29)
+	fst.s	$f16, $sp, (8 * 30)
+	fst.s	$f17, $sp, (8 * 31)
+	fst.s	$f18, $sp, (8 * 32)
+	fst.s	$f19, $sp, (8 * 33)
+	fst.s	$f20, $sp, (8 * 34)
+	fst.s	$f21, $sp, (8 * 35)
+	fst.s	$f22, $sp, (8 * 36)
+	fst.s	$f23, $sp, (8 * 37)
+#endif
+
+	addi.d	$a0, $tp, -16		/* tcb = $tp - TLS_TCB_SIZE */
+	ld.d	$a2, $a1, 16		/* tls_data->tls_offs (TLS_DTV_OFFSET == 0) */
+	ld.w	$a1, $a1, 8		/* tls_data->tls_index */
+	la.local $ra, tls_get_addr_common
+	jirl	$ra, $ra, 0
+	sub.d	$a0, $a0, $tp
+
+#if defined(__loongarch_double_float)
+	fld.d	$f0,  $sp, (8 * 14)
+	fld.d	$f1,  $sp, (8 * 15)
+	fld.d	$f2,  $sp, (8 * 16)
+	fld.d	$f3,  $sp, (8 * 17)
+	fld.d	$f4,  $sp, (8 * 18)
+	fld.d	$f5,  $sp, (8 * 19)
+	fld.d	$f6,  $sp, (8 * 20)
+	fld.d	$f7,  $sp, (8 * 21)
+	fld.d	$f8,  $sp, (8 * 22)
+	fld.d	$f9,  $sp, (8 * 23)
+	fld.d	$f10, $sp, (8 * 24)
+	fld.d	$f11, $sp, (8 * 25)
+	fld.d	$f12, $sp, (8 * 26)
+	fld.d	$f13, $sp, (8 * 27)
+	fld.d	$f14, $sp, (8 * 28)
+	fld.d	$f15, $sp, (8 * 29)
+	fld.d	$f16, $sp, (8 * 30)
+	fld.d	$f17, $sp, (8 * 31)
+	fld.d	$f18, $sp, (8 * 32)
+	fld.d	$f19, $sp, (8 * 33)
+	fld.d	$f20, $sp, (8 * 34)
+	fld.d	$f21, $sp, (8 * 35)
+	fld.d	$f22, $sp, (8 * 36)
+	fld.d	$f23, $sp, (8 * 37)
+#elif defined(__loongarch_single_float)
+	fld.s	$f0,  $sp, (8 * 14)
+	fld.s	$f1,  $sp, (8 * 15)
+	fld.s	$f2,  $sp, (8 * 16)
+	fld.s	$f3,  $sp, (8 * 17)
+	fld.s	$f4,  $sp, (8 * 18)
+	fld.s	$f5,  $sp, (8 * 19)
+	fld.s	$f6,  $sp, (8 * 20)
+	fld.s	$f7,  $sp, (8 * 21)
+	fld.s	$f8,  $sp, (8 * 22)
+	fld.s	$f9,  $sp, (8 * 23)
+	fld.s	$f10, $sp, (8 * 24)
+	fld.s	$f11, $sp, (8 * 25)
+	fld.s	$f12, $sp, (8 * 26)
+	fld.s	$f13, $sp, (8 * 27)
+	fld.s	$f14, $sp, (8 * 28)
+	fld.s	$f15, $sp, (8 * 29)
+	fld.s	$f16, $sp, (8 * 30)
+	fld.s	$f17, $sp, (8 * 31)
+	fld.s	$f18, $sp, (8 * 32)
+	fld.s	$f19, $sp, (8 * 33)
+	fld.s	$f20, $sp, (8 * 34)
+	fld.s	$f21, $sp, (8 * 35)
+	fld.s	$f22, $sp, (8 * 36)
+	fld.s	$f23, $sp, (8 * 37)
+#endif
+
+	ld.d	$ra, $sp, (8 * 0)
+	ld.d	$fp, $sp, (8 * 1)
+	ld.d	$a2, $sp, (8 * 2)
+	ld.d	$a3, $sp, (8 * 3)
+	ld.d	$a4, $sp, (8 * 4)
+	ld.d	$a5, $sp, (8 * 5)
+	ld.d	$a6, $sp, (8 * 6)
+	ld.d	$a7, $sp, (8 * 7)
+	ld.d	$t3, $sp, (8 * 8)
+	ld.d	$t4, $sp, (8 * 9)
+	ld.d	$t5, $sp, (8 * 10)
+	ld.d	$t6, $sp, (8 * 11)
+	ld.d	$t7, $sp, (8 * 12)
+	ld.d	$t8, $sp, (8 * 13)
+	addi.d	$sp, $sp, (19 * 16)
+	.cfi_adjust_cfa_offset	-(19 * 16)
+	.cfi_restore	$ra
+	.cfi_restore	$fp
+
+	ld.d	$a1, $sp, 0
+	ld.d	$t0, $sp, 8
+	ld.d	$t1, $sp, 16
+	ld.d	$t2, $sp, 24
+	addi.d	$sp, $sp, 32
+	.cfi_adjust_cfa_offset	-32
+	jr	$ra
+END(_rtld_tlsdesc_dynamic)
