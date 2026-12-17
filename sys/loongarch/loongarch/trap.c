@@ -355,11 +355,17 @@ do_trap_supervisor(struct trapframe *frame)
 
 	switch (exception) {
 	case ECODE_ADE:
-		dump_regs(frame);
-		panic("Memory access exception at 0x%016lx\n", frame->tf_era);
-		break;
 	case ECODE_ALE:
+		if (curthread->td_intr_nesting_level == 0 &&
+		    curthread->td_pcb->pcb_onfault != 0) {
+			frame->tf_a[0] = EFAULT;
+			frame->tf_era = curthread->td_pcb->pcb_onfault;
+			return;
+		}
 		dump_regs(frame);
+		if (exception == ECODE_ADE)
+			panic("Memory access exception at 0x%016lx\n",
+			    frame->tf_era);
 		panic("Misaligned address exception at %#016lx: %#016lx\n",
 		    frame->tf_era, frame->tf_badvaddr);
 		break;
