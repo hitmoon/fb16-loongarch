@@ -55,7 +55,7 @@
 #include <machine/pcb.h>
 #include <machine/reg.h>
 
-u_long elf_hwcap;
+u_long __read_frequently elf_hwcap;
 
 static struct sysentvec elf64_freebsd_sysvec = {
 	.sv_size	= SYS_MAXSYSCALL,

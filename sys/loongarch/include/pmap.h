@@ -186,7 +186,7 @@ asid_init(int cpu)
 {
 	struct pcpu *pc = pcpu_find(cpu);
 
-	pc->pc_asid_mask = cpu_desc[cpu].cpuinfo.asid_mask;
+	pc->pc_asid_mask = la_cpus[cpu].asid_mask;
 	pc->pc_asid_value = pc->pc_asid_mask + 1;
 	/* initial version: 1, asid: 0 */
 }
@@ -197,7 +197,7 @@ pt_walker_init(int cpu)
 	uint32_t pwcl = PWCL;
 	uint32_t pwch = PWCH;
 
-	if (cpu_desc[cpu].cpuinfo.hwcap & HWCAP_LOONGARCH_PTW)
+	if (la_cpu_has_feature(cpu, LA_FEAT_HPTW))
 		pwch |= LA_CSR_PWCH_HPTW;
 
 	la_csr_write32(pwcl, LA_CSR_PWCL);
