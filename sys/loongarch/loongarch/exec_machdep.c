@@ -49,8 +49,10 @@
 
 #include <machine/cpu.h>
 #include <machine/cpufunc.h>
+#include <machine/elf.h>
 #include <machine/fpe.h>
 #include <machine/kdb.h>
+#include <machine/md_var.h>
 #include <machine/pcb.h>
 #include <machine/pte.h>
 #include <machine/loongarchreg.h>
@@ -318,7 +320,11 @@ get_mcontext(struct thread *td, mcontext_t *mcp, int clear_ret)
 int
 set_mcontext(struct thread *td, mcontext_t *mcp)
 {
+	struct loongarch_simd_ctx sc;
 	struct trapframe *tf;
+	struct pcb *pcb;
+	bool has_simd;
+	int error;
 
 	tf = td->td_frame;
 
@@ -331,6 +337,25 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	    ((mcp->mc_gpregs.gp_prmd ^ tf->tf_prmd) &
 	    ~(LA_CSR_PRMD_PIE | LA_CSR_PRMD_PWE)) != 0)
 		return (EINVAL);
+
+	has_simd = (mcp->mc_flags & _MC_FP_SIMD) != 0;
+	if (has_simd) {
+		error = copyin((void *)(uintptr_t)mcp->mc_spare[0],
+		    &sc, sizeof(sc));
+		if (error != 0)
+			return (EFAULT);
+		if (sc.d_size != sizeof(sc))
+			return (EINVAL);
+		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
+			if ((elf_hwcap & LA_HWCAP_LASX) == 0)
+				return (EINVAL);
+		} else if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LSX) {
+			if ((elf_hwcap & LA_HWCAP_LSX) == 0)
+				return (EINVAL);
+		} else {
+			return (EINVAL);
+		}
+	}
 
 	tf->r0 = mcp->mc_gpregs.r0;
 	tf->tf_ra = mcp->mc_gpregs.ra;
@@ -345,6 +370,32 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	tf->tf_era = mcp->mc_gpregs.gp_era;
 	tf->tf_prmd = mcp->mc_gpregs.gp_prmd;
 	set_fpcontext(td, mcp);
+
+	if (has_simd) {
+		pcb = td->td_pcb;
+		critical_enter();
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
+			pcb->pcb_fcsr0 = 0;
+			pcb->pcb_fcc = 0;
+		}
+		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
+			for (int i = 0; i < 32; i++)
+				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 32);
+			pcb->pcb_fpflags |= PCB_FP_STARTED |
+			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
+		} else {
+			for (int i = 0; i < 32; i++) {
+				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 16);
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
+			}
+			pcb->pcb_fpflags |=
+			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
+		}
+		if (td == curthread)
+			fpe_state_load(td);
+		critical_exit();
+	}
 
 	return (0);
 }
@@ -417,44 +468,6 @@ sys_sigreturn(struct thread *td, struct sigreturn_args *uap)
 	if (error != 0)
 		return (error);
 
-	/*
-	 * Restore SIMD vector state if the signal frame carried it.
-	 * EUEN is not part of the mcontext, so re-enable the SIMD units here
-	 * (mirroring the LSX/LASX regsets in elf_machdep.c), re-set the
-	 * STARTED latches (USERMASK) and put the saved vectors back into the
-	 * trapframe so load_registers reinstates them on return to user.
-	 */
-	if ((uc.uc_mcontext.mc_flags & _MC_FP_SIMD) != 0) {
-		struct loongarch_simd_ctx sc;
-		struct pcb *pcb = td->td_pcb;
-
-		error = copyin((void *)(uintptr_t)uc.uc_mcontext.mc_spare[0],
-		    &sc, sizeof(sc));
-		if (error != 0)
-			return (EFAULT);
-		if (sc.d_size != sizeof(sc) ||
-		    (sc.d_magic != LOONGARCH_SIMD_MAGIC_LSX &&
-		    sc.d_magic != LOONGARCH_SIMD_MAGIC_LASX))
-			return (EINVAL);
-		critical_enter();
-		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
-			for (int i = 0; i < 32; i++)
-				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 32);
-			pcb->pcb_fpflags |= PCB_FP_STARTED |
-			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
-		} else {
-			for (int i = 0; i < 32; i++) {
-				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 16);
-				pcb->pcb_vregs[i][2] = 0;
-				pcb->pcb_vregs[i][3] = 0;
-			}
-			pcb->pcb_fpflags |=
-			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
-		}
-		fpe_state_load(td);
-		critical_exit();
-	}
-
 	/* Restore signal mask. */
 	kern_sigprocmask(td, SIG_SETMASK, &uc.uc_sigmask, NULL, 0);
 
@@ -510,13 +523,17 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	 */
 	if ((td->td_pcb->pcb_fpflags &
 	    (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0) {
+		size_t vlen;
+
 		frame.sf_simd.d_size = sizeof(frame.sf_simd);
 		frame.sf_simd.d_magic =
 		    (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
 		    LOONGARCH_SIMD_MAGIC_LASX : LOONGARCH_SIMD_MAGIC_LSX;
+		vlen = (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
+		    32 : 16;
 		for (int i = 0; i < 32; i++)
 			memcpy(frame.sf_simd.d_regs[i],
-			    td->td_pcb->pcb_vregs[i], 32);
+			    td->td_pcb->pcb_vregs[i], vlen);
 		frame.sf_uc.uc_mcontext.mc_flags |= _MC_FP_SIMD;
 		frame.sf_uc.uc_mcontext.mc_spare[0] =
 		    (uint64_t)(uintptr_t)&fp->sf_simd;

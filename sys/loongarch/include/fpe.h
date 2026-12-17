@@ -27,8 +27,17 @@
 #ifndef	_MACHINE_FPE_H_
 #define	_MACHINE_FPE_H_
 
+extern uint64_t la_euen_mask;
+extern void (*la_lsx_save_fn)(void);
+extern void (*la_lsx_load_fn)(void);
+extern void (*la_lasx_save_fn)(void);
+extern void (*la_lasx_load_fn)(void);
+
 void fpe_state_save(struct thread *td);
 void fpe_state_load(struct thread *td);
-void fpe_state_clear(void);
+void la_lsx_save_pcb(void);
+void la_lsx_load_pcb(void);
+void la_lasx_save_pcb(void);
+void la_lasx_load_pcb(void);
 
 #endif /* !_MACHINE_FPE_H_ */

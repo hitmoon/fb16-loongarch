@@ -43,7 +43,10 @@
 .endm
 
 .macro __fpe_state_save p
+	la.pcrel $t2, _C_LABEL(la_euen_mask)
+	ld.d	$t2, $t2, 0
 	csrrd	$t0, LA_CSR_EUEN
+	and	$t0, $t0, $t2
 	andi	$t1, $t0, LA_CSR_EUEN_FPE
 	beqz	$t1, 89f
 
@@ -73,6 +76,7 @@
 	andi	$t1, $t0, LA_CSR_EUEN_SXE
 	bnez	$t1, 81f
 
+80:
 	fst.d	$fa0, \p, (PCB_VREGS + 0 * 32)
 	fst.d	$fa1, \p, (PCB_VREGS + 1 * 32)
 	fst.d	$fa2, \p, (PCB_VREGS + 2 * 32)
@@ -107,20 +111,26 @@
 	fst.d	$fs7, \p, (PCB_VREGS + 31 * 32)
 	b	89f
 81:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	vst	$vr\i, \p, (PCB_VREGS + \i * 32)
-	.endr
+	la.pcrel $t2, _C_LABEL(la_lsx_save_fn)
+	ld.d	$t2, $t2, 0
+	beqz	$t2, 80b
+	move	$t3, \p
+	jirl	$t4, $t2, 0
 	b	89f
 82:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	xvst	$xr\i, \p, (PCB_VREGS + \i * 32)
-	.endr
+	la.pcrel $t2, _C_LABEL(la_lasx_save_fn)
+	ld.d	$t2, $t2, 0
+	beqz	$t2, 80b
+	move	$t3, \p
+	jirl	$t4, $t2, 0
 89:
 .endm
 
 .macro __fpe_state_load p
 	ld.d	$t1, \p, PCB_FPFLAGS
-	andi	$t1, $t1, (LA_CSR_EUEN_FPE | LA_CSR_EUEN_SXE | LA_CSR_EUEN_ASXE)
+	la.pcrel $t3, _C_LABEL(la_euen_mask)
+	ld.d	$t3, $t3, 0
+	and	$t1, $t1, $t3
 	csrrd	$t0, LA_CSR_EUEN
 	andi	$t2, $t0, (LA_CSR_EUEN_FPE | LA_CSR_EUEN_SXE | LA_CSR_EUEN_ASXE)
 	beq	$t2, $t1, 90f
@@ -157,6 +167,7 @@
 	andi	$t2, $t1, LA_CSR_EUEN_SXE
 	bnez	$t2, 91f
 
+93:
 	fld.d	$fa0, \p, (PCB_VREGS + 0 * 32)
 	fld.d	$fa1, \p, (PCB_VREGS + 1 * 32)
 	fld.d	$fa2, \p, (PCB_VREGS + 2 * 32)
@@ -191,14 +202,18 @@
 	fld.d	$fs7, \p, (PCB_VREGS + 31 * 32)
 	b	99f
 91:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	vld	$vr\i, \p, (PCB_VREGS + \i * 32)
-	.endr
+	la.pcrel $t2, _C_LABEL(la_lsx_load_fn)
+	ld.d	$t2, $t2, 0
+	beqz	$t2, 93b
+	move	$t3, \p
+	jirl	$t4, $t2, 0
 	b	99f
 92:
-	.irp i, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-	xvld	$xr\i, \p, (PCB_VREGS + \i * 32)
-	.endr
+	la.pcrel $t2, _C_LABEL(la_lasx_load_fn)
+	ld.d	$t2, $t2, 0
+	beqz	$t2, 93b
+	move	$t3, \p
+	jirl	$t4, $t2, 0
 99:
 .endm
 
@@ -221,61 +236,6 @@ ENTRY(fpe_state_load)
 	__fpe_state_load $a0
 	jr	$ra
 END(fpe_state_load)
-
-/*
- * void
- * fpe_state_clear(void)
- */
-ENTRY(fpe_state_clear)
-	/*
-	 * Only clear FPU registers if FPU is enabled.  fpe_state_clear
-	 * may be called from the FPDIS trap handler before FPU is enabled
-	 * for the current thread.  Accessing FPU registers with FPU
-	 * disabled raises exception 0xf.
-	 */
-	csrrd	$t1, LA_CSR_EUEN
-	andi	$t1, $t1, LA_CSR_EUEN_FPE
-	beqz	$t1, 1f
-
-	li.w	$t0, 0
-	movgr2fr.d $fa0, $t0
-	movgr2fr.d $fa1, $t0
-	movgr2fr.d $fa2, $t0
-	movgr2fr.d $fa3, $t0
-	movgr2fr.d $fa4, $t0
-	movgr2fr.d $fa5, $t0
-	movgr2fr.d $fa6, $t0
-	movgr2fr.d $fa7, $t0
-
-	movgr2fr.d $ft0, $t0
-	movgr2fr.d $ft1, $t0
-	movgr2fr.d $ft2, $t0
-	movgr2fr.d $ft3, $t0
-	movgr2fr.d $ft4, $t0
-	movgr2fr.d $ft5, $t0
-	movgr2fr.d $ft6, $t0
-	movgr2fr.d $ft7, $t0
-	movgr2fr.d $ft8, $t0
-	movgr2fr.d $ft9, $t0
-	movgr2fr.d $ft10, $t0
-	movgr2fr.d $ft11, $t0
-	movgr2fr.d $ft12, $t0
-	movgr2fr.d $ft13, $t0
-	movgr2fr.d $ft14, $t0
-	movgr2fr.d $ft15, $t0
-
-	movgr2fr.d $fs0, $t0
-	movgr2fr.d $fs1, $t0
-	movgr2fr.d $fs2, $t0
-	movgr2fr.d $fs3, $t0
-	movgr2fr.d $fs4, $t0
-	movgr2fr.d $fs5, $t0
-	movgr2fr.d $fs6, $t0
-	movgr2fr.d $fs7, $t0
-
-1:
-	jr	$ra
-END(fpe_state_clear)
 
 /*
  * void cpu_throw(struct thread *old __unused, struct thread *new)

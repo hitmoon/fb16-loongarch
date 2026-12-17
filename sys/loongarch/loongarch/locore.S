@@ -116,6 +116,8 @@ _start:
 	/* disable PG */
 	li.w            $t0, 0xa8               # PLV=0, IE=0, PG=0, DA=1
 	csrwr		$t0, LA_CSR_CRMD
+	/* Disable FP/LSX/LASX/LBT units until lazily enabled. */
+	csrwr		$zero, LA_CSR_EUEN
 
 pagetables:
 	/*
@@ -462,6 +464,8 @@ ENTRY(mpentry)
 	/* disable PG */
 	li.w            $t0, 0xa8               # PLV=0, IE=0, PG=0, DA=1
 	csrwr		$t0, LA_CSR_CRMD
+	/* Disable FP/LSX/LASX/LBT units until lazily enabled. */
+	csrwr		$zero, LA_CSR_EUEN
 
 	/* setup kernel pagetable */
 	setup_page_table 0
