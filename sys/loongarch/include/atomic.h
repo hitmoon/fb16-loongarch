@@ -406,6 +406,34 @@ atomic_testandclear_32(volatile uint32_t *p, u_int val)
 	return ((old & mask) != 0);
 }
 
+static __inline int
+atomic_testandset_acq_32(volatile uint32_t *p, u_int val)
+{
+
+	return (atomic_testandset_32(p, val));
+}
+
+static __inline int
+atomic_testandset_rel_32(volatile uint32_t *p, u_int val)
+{
+
+	return (atomic_testandset_32(p, val));
+}
+
+static __inline int
+atomic_testandclear_acq_32(volatile uint32_t *p, u_int val)
+{
+
+	return (atomic_testandclear_32(p, val));
+}
+
+static __inline int
+atomic_testandclear_rel_32(volatile uint32_t *p, u_int val)
+{
+
+	return (atomic_testandclear_32(p, val));
+}
+
 #define	atomic_add_int		atomic_add_32
 #define	atomic_clear_int	atomic_clear_32
 #define	atomic_cmpset_int	atomic_cmpset_32
@@ -450,6 +478,8 @@ atomic_store_rel_32(volatile uint32_t *p, uint32_t val)
 #define	atomic_load_acq_int	atomic_load_acq_32
 #define	atomic_set_acq_int	atomic_set_acq_32
 #define	atomic_subtract_acq_int	atomic_subtract_acq_32
+#define	atomic_testandclear_acq_int	atomic_testandclear_acq_32
+#define	atomic_testandset_acq_int	atomic_testandset_acq_32
 
 #define	atomic_add_rel_int	atomic_add_rel_32
 #define	atomic_clear_rel_int	atomic_clear_rel_32
@@ -458,6 +488,8 @@ atomic_store_rel_32(volatile uint32_t *p, uint32_t val)
 #define	atomic_set_rel_int	atomic_set_rel_32
 #define	atomic_subtract_rel_int	atomic_subtract_rel_32
 #define	atomic_store_rel_int	atomic_store_rel_32
+#define	atomic_testandclear_rel_int	atomic_testandclear_rel_32
+#define	atomic_testandset_rel_int	atomic_testandset_rel_32
 
 static __inline void
 atomic_add_64(volatile uint64_t *p, uint64_t val)
@@ -864,6 +896,177 @@ atomic_fcmpset_rel_##WIDTH(__volatile uint##WIDTH##_t *p,		\
 
 _ATOMIC_SUBWORD_CMPSET_IMPL(8, 0xffU)
 _ATOMIC_SUBWORD_CMPSET_IMPL(16, 0xffffU)
+
+
+#define	_ATOMIC_SUBWORD_ADDSUB_IMPL(NAME, OP, BAR, WIDTH, MASK)		\
+static __inline void							\
+atomic_##NAME##_##BAR##WIDTH(__volatile uint##WIDTH##_t *p,		\
+    uint##WIDTH##_t val)						\
+{									\
+	volatile uint32_t *addr;					\
+	uint32_t old, word, mask, newval;				\
+	int shift;							\
+									\
+	shift = (int)(((__uintptr_t)p & 3) * 8);			\
+	addr = (volatile uint32_t *)((__uintptr_t)p & ~(__uintptr_t)3);	\
+	mask = (uint32_t)(MASK) << shift;				\
+	old = *addr;							\
+	for (;;) {							\
+		newval = (((old >> shift) & (MASK)) OP (val)) & (MASK);	\
+		word = (old & ~mask) | (newval << shift);		\
+		if (atomic_fcmpset_##BAR##32(addr, &old, word))		\
+			break;						\
+	}								\
+}
+
+#define	_ATOMIC_SUBWORD_SWAP_IMPL(WIDTH, MASK)				\
+static __inline uint##WIDTH##_t						\
+atomic_swap_##WIDTH(__volatile uint##WIDTH##_t *p,			\
+    uint##WIDTH##_t val)						\
+{									\
+	volatile uint32_t *addr;					\
+	uint32_t old, word, mask;					\
+	uint##WIDTH##_t ret;						\
+	int shift;							\
+									\
+	shift = (int)(((__uintptr_t)p & 3) * 8);			\
+	addr = (volatile uint32_t *)((__uintptr_t)p & ~(__uintptr_t)3);	\
+	mask = (uint32_t)(MASK) << shift;				\
+	old = *addr;							\
+	for (;;) {							\
+		ret = (uint##WIDTH##_t)((old >> shift) & (MASK));	\
+		word = (old & ~mask) | ((uint32_t)val << shift);	\
+		if (atomic_fcmpset_32(addr, &old, word))		\
+			break;						\
+	}								\
+	return (ret);							\
+}
+
+#define	_ATOMIC_SUBWORD_STORE_REL_IMPL(WIDTH)				\
+static __inline void							\
+atomic_store_rel_##WIDTH(volatile uint##WIDTH##_t *p,			\
+    uint##WIDTH##_t val)						\
+{									\
+	strel_mb();							\
+	*p = val;							\
+}
+
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, , 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, acq_, 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, rel_, 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, , 16, 0xffffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, acq_, 16, 0xffffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(add, +, rel_, 16, 0xffffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, , 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, acq_, 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, rel_, 8, 0xffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, , 16, 0xffffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, acq_, 16, 0xffffU)
+_ATOMIC_SUBWORD_ADDSUB_IMPL(subtract, -, rel_, 16, 0xffffU)
+_ATOMIC_SUBWORD_SWAP_IMPL(8, 0xffU)
+_ATOMIC_SUBWORD_SWAP_IMPL(16, 0xffffU)
+_ATOMIC_SUBWORD_STORE_REL_IMPL(8)
+_ATOMIC_SUBWORD_STORE_REL_IMPL(16)
+
+#undef _ATOMIC_SUBWORD_STORE_REL_IMPL
+#undef _ATOMIC_SUBWORD_SWAP_IMPL
+#undef _ATOMIC_SUBWORD_ADDSUB_IMPL
+
+static __inline void
+atomic_set_acq_8(volatile uint8_t *p, uint8_t val)
+{
+
+	atomic_set_8(p, val);
+	ldacq_mb();
+}
+
+static __inline void
+atomic_set_rel_8(volatile uint8_t *p, uint8_t val)
+{
+
+	strel_mb();
+	atomic_set_8(p, val);
+}
+
+static __inline void
+atomic_set_acq_16(volatile uint16_t *p, uint16_t val)
+{
+
+	atomic_set_16(p, val);
+	ldacq_mb();
+}
+
+static __inline void
+atomic_set_rel_16(volatile uint16_t *p, uint16_t val)
+{
+
+	strel_mb();
+	atomic_set_16(p, val);
+}
+
+static __inline void
+atomic_clear_acq_8(volatile uint8_t *p, uint8_t val)
+{
+
+	atomic_clear_8(p, val);
+	ldacq_mb();
+}
+
+static __inline void
+atomic_clear_rel_8(volatile uint8_t *p, uint8_t val)
+{
+
+	strel_mb();
+	atomic_clear_8(p, val);
+}
+
+static __inline void
+atomic_clear_acq_16(volatile uint16_t *p, uint16_t val)
+{
+
+	atomic_clear_16(p, val);
+	ldacq_mb();
+}
+
+static __inline void
+atomic_clear_rel_16(volatile uint16_t *p, uint16_t val)
+{
+
+	strel_mb();
+	atomic_clear_16(p, val);
+}
+
+#define	atomic_add_char			atomic_add_8
+#define	atomic_add_acq_char		atomic_add_acq_8
+#define	atomic_add_rel_char		atomic_add_rel_8
+#define	atomic_clear_char		atomic_clear_8
+#define	atomic_clear_acq_char		atomic_clear_acq_8
+#define	atomic_clear_rel_char		atomic_clear_rel_8
+#define	atomic_load_acq_char		atomic_load_acq_8
+#define	atomic_set_char			atomic_set_8
+#define	atomic_set_acq_char		atomic_set_acq_8
+#define	atomic_set_rel_char		atomic_set_rel_8
+#define	atomic_subtract_char		atomic_subtract_8
+#define	atomic_subtract_acq_char	atomic_subtract_acq_8
+#define	atomic_subtract_rel_char	atomic_subtract_rel_8
+#define	atomic_store_rel_char		atomic_store_rel_8
+#define	atomic_swap_char		atomic_swap_8
+
+#define	atomic_add_short		atomic_add_16
+#define	atomic_add_acq_short		atomic_add_acq_16
+#define	atomic_add_rel_short		atomic_add_rel_16
+#define	atomic_clear_short		atomic_clear_16
+#define	atomic_clear_acq_short		atomic_clear_acq_16
+#define	atomic_clear_rel_short		atomic_clear_rel_16
+#define	atomic_load_acq_short		atomic_load_acq_16
+#define	atomic_set_short		atomic_set_16
+#define	atomic_set_acq_short		atomic_set_acq_16
+#define	atomic_set_rel_short		atomic_set_rel_16
+#define	atomic_subtract_short		atomic_subtract_16
+#define	atomic_subtract_acq_short	atomic_subtract_acq_16
+#define	atomic_subtract_rel_short	atomic_subtract_rel_16
+#define	atomic_store_rel_short		atomic_store_rel_16
+#define	atomic_swap_short		atomic_swap_16
 
 #undef _ATOMIC_SUBWORD_CMPSET_IMPL
 #undef _ATOMIC_FCMPSET_DISPATCH
