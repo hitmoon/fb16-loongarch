@@ -72,26 +72,11 @@ struct trapframe {
 
 /*
  * Signal frame. Pushed onto user stack before calling sigcode.
+ * The SIMD vector state is carried in mcontext (mc_simd).
  */
-/*
- * Optional SIMD extension appended to struct sigframe (kernel-internal
- * layout; not part of the user signal ABI).  When mcontext flags
- * _MC_FP_SIMD, mc_spare[0] holds the user-space address of this block.
- */
-#define	LOONGARCH_SIMD_MAGIC_LSX	0x53580001	/* "SX\1"  */
-#define	LOONGARCH_SIMD_MAGIC_LASX	0x41535801	/* "ASX\1" */
-struct loongarch_simd_ctx {
-	uint32_t	d_magic;		/* LSX or LASX magic */
-	uint32_t	d_size;			/* sizeof(this struct) */
-	uint32_t	d_pad[2];		/* align payload to 16 bytes */
-	uint8_t		d_regs[32][32];	/* 32 vector regs: low 16 bytes
-					 * valid for LSX, full 32 for LASX */
-};
-
 struct sigframe {
-	siginfo_t			sf_si;	/* actual saved siginfo */
-	ucontext_t			sf_uc;	/* actual saved ucontext */
-	struct loongarch_simd_ctx	sf_simd; /* optional SIMD state */
+	siginfo_t	sf_si;	/* actual saved siginfo */
+	ucontext_t	sf_uc;	/* actual saved ucontext */
 };
 
 #endif /* !LOCORE */

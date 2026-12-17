@@ -327,11 +327,7 @@ get_mcontext(struct thread *td, mcontext_t *mcp, int clear_ret)
 int
 set_mcontext(struct thread *td, mcontext_t *mcp)
 {
-	struct loongarch_simd_ctx sc;
 	struct trapframe *tf;
-	struct pcb *pcb;
-	bool has_simd;
-	int error;
 
 	tf = td->td_frame;
 
@@ -346,18 +342,13 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	    (mcp->mc_gpregs.gp_prmd ^ tf->tf_prmd) != 0)
 		return (EINVAL);
 
-	has_simd = (mcp->mc_flags & _MC_FP_SIMD) != 0;
-	if (has_simd) {
-		error = copyin((void *)(uintptr_t)mcp->mc_spare[0],
-		    &sc, sizeof(sc));
-		if (error != 0)
-			return (EFAULT);
-		if (sc.d_size != sizeof(sc))
+	if ((mcp->mc_flags & _MC_FP_SIMD) != 0) {
+		if (mcp->mc_simd.d_size != sizeof(mcp->mc_simd))
 			return (EINVAL);
-		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
+		if (mcp->mc_simd.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
 			if ((elf_hwcap & LA_HWCAP_LASX) == 0)
 				return (EINVAL);
-		} else if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LSX) {
+		} else if (mcp->mc_simd.d_magic == LOONGARCH_SIMD_MAGIC_LSX) {
 			if ((elf_hwcap & LA_HWCAP_LSX) == 0)
 				return (EINVAL);
 		} else {
@@ -379,32 +370,6 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	tf->tf_prmd = mcp->mc_gpregs.gp_prmd;
 	set_fpcontext(td, mcp);
 
-	if (has_simd) {
-		pcb = td->td_pcb;
-		critical_enter();
-		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
-			pcb->pcb_fcsr0 = 0;
-			pcb->pcb_fcc = 0;
-		}
-		if (sc.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
-			for (int i = 0; i < 32; i++)
-				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 32);
-			pcb->pcb_fpflags |= PCB_FP_STARTED |
-			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
-		} else {
-			for (int i = 0; i < 32; i++) {
-				memcpy(pcb->pcb_vregs[i], sc.d_regs[i], 16);
-				pcb->pcb_vregs[i][2] = 0;
-				pcb->pcb_vregs[i][3] = 0;
-			}
-			pcb->pcb_fpflags |=
-			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
-		}
-		if (td == curthread)
-			fpe_state_load(td);
-		critical_exit();
-	}
-
 	return (0);
 }
 
@@ -415,6 +380,8 @@ get_fpcontext(struct thread *td, mcontext_t *mcp)
 	int i;
 
 	pcb = td->td_pcb;
+	memset(&mcp->mc_simd, 0, sizeof(mcp->mc_simd));
+	mcp->mc_flags &= ~_MC_FP_SIMD;
 	if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
 		KASSERT((pcb->pcb_fpflags & ~(PCB_FP_USERMASK |
 		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) == 0,
@@ -430,6 +397,25 @@ get_fpcontext(struct thread *td, mcontext_t *mcp)
 		mcp->mc_fpregs.fcc = pcb->pcb_fcc;
 		mcp->mc_fpregs.fp_flags = pcb->pcb_fpflags;
 		mcp->mc_flags |= _MC_FP_VALID;
+		if ((pcb->pcb_fpflags & (PCB_FP_LSX_STARTED |
+		    PCB_FP_LASX_STARTED)) != 0) {
+			size_t vlen;
+
+			if ((pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0) {
+				mcp->mc_simd.d_magic =
+				    LOONGARCH_SIMD_MAGIC_LASX;
+				vlen = 32;
+			} else {
+				mcp->mc_simd.d_magic =
+				    LOONGARCH_SIMD_MAGIC_LSX;
+				vlen = 16;
+			}
+			mcp->mc_simd.d_size = sizeof(mcp->mc_simd);
+			for (i = 0; i < 32; i++)
+				memcpy(mcp->mc_simd.d_regs[i],
+				    pcb->pcb_vregs[i], vlen);
+			mcp->mc_flags |= _MC_FP_SIMD;
+		}
 	}
 }
 
@@ -456,6 +442,28 @@ set_fpcontext(struct thread *td, mcontext_t *mcp)
 	} else {
 		pcb->pcb_fpflags &= ~(PCB_FP_STARTED |
 		    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED);
+	}
+	if ((mcp->mc_flags & _MC_FP_SIMD) != 0) {
+		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
+			pcb->pcb_fcsr0 = 0;
+			pcb->pcb_fcc = 0;
+		}
+		if (mcp->mc_simd.d_magic == LOONGARCH_SIMD_MAGIC_LASX) {
+			for (i = 0; i < 32; i++)
+				memcpy(pcb->pcb_vregs[i],
+				    mcp->mc_simd.d_regs[i], 32);
+			pcb->pcb_fpflags |= PCB_FP_STARTED |
+			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
+		} else {
+			for (i = 0; i < 32; i++) {
+				memcpy(pcb->pcb_vregs[i],
+				    mcp->mc_simd.d_regs[i], 16);
+				pcb->pcb_vregs[i][2] = 0;
+				pcb->pcb_vregs[i][3] = 0;
+			}
+			pcb->pcb_fpflags |=
+			    PCB_FP_STARTED | PCB_FP_LSX_STARTED;
+		}
 	}
 	if (td == curthread)
 		fpe_state_load(td);
@@ -524,28 +532,6 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 	/* Fill in the frame to copy out */
 	bzero(&frame, sizeof(frame));
 	get_mcontext(td, &frame.sf_uc.uc_mcontext, 0);
-	/*
-	 * get_mcontext() above already flushed live FP/SIMD state to td_pcb.
-	 * If the thread has LSX/LASX active, snapshot its vector state into
-	 * the sigframe's SIMD block and record it in the mcontext.
-	 */
-	if ((td->td_pcb->pcb_fpflags &
-	    (PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED)) != 0) {
-		size_t vlen;
-
-		frame.sf_simd.d_size = sizeof(frame.sf_simd);
-		frame.sf_simd.d_magic =
-		    (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
-		    LOONGARCH_SIMD_MAGIC_LASX : LOONGARCH_SIMD_MAGIC_LSX;
-		vlen = (td->td_pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0 ?
-		    32 : 16;
-		for (int i = 0; i < 32; i++)
-			memcpy(frame.sf_simd.d_regs[i],
-			    td->td_pcb->pcb_vregs[i], vlen);
-		frame.sf_uc.uc_mcontext.mc_flags |= _MC_FP_SIMD;
-		frame.sf_uc.uc_mcontext.mc_spare[0] =
-		    (uint64_t)(uintptr_t)&fp->sf_simd;
-	}
 	frame.sf_si = ksi->ksi_info;
 	frame.sf_uc.uc_sigmask = *mask;
 	frame.sf_uc.uc_stack = td->td_sigstk;
