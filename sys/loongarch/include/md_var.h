@@ -11,8 +11,6 @@ extern long Maxmem;
 extern char sigcode[];
 extern int szsigcode;
 extern u_long elf_hwcap;
-extern register_t mvendorid;
-extern register_t marchid;
 
 struct dumperinfo;
 struct minidumpstate;

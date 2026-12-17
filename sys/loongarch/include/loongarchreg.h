@@ -1,8 +1,7 @@
-/*-
+/*
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * Copyright (c) 2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
- *
+ * Copyright (c) 2024-2026 Xiaoqiang Zhao <zhaoxiaoqiang007@gmail.com>
  * LoongArch CSR and register definitions.
  */
 
@@ -14,9 +13,6 @@
 #define	GRLEN				64
 #define	GRLEN_BYTES			(GRLEN / 8)
 
-/* Generic bitmask helper (used by identcpu.c) */
-#define	_GENMASK(h, l)		(((~0UL) >> (63 - (h))) & ((~0UL) << (l)))
-
 #ifdef __ASSEMBLER__
 #define _U(x)	(x)
 #define _UL(x)	(x)
@@ -25,49 +21,138 @@
 #define	_UL(x)	(x##UL)
 #endif
 
+/* PRID (CPUCFG 0x0) */
+#define	LA_PRID_VENDOR_SHIFT	16
+#define	LA_PRID_VENDOR_MASK	_U(0xff)
+#define	LA_PRID_VENDOR_LOONGSON	_U(0x14)
+#define	LA_PRID_SERIES_SHIFT	12
+#define	LA_PRID_SERIES_MASK	_U(0xf)
+#define	LA_PRID_SERIES_LA132	_U(0x8)
+#define	LA_PRID_SERIES_LA264	_U(0xa)
+#define	LA_PRID_SERIES_LA364	_U(0xb)
+#define	LA_PRID_SERIES_LA464	_U(0xc)
+#define	LA_PRID_SERIES_LA664	_U(0xd)
+#define	LA_PRID_MODEL_SHIFT	4
+#define	LA_PRID_MODEL_MASK	_U(0xff)
+#define	LA_PRID_REV_MASK	_U(0xf)
+
+#define	LA_PRID_VENDOR(id) \
+	(((id) >> LA_PRID_VENDOR_SHIFT) & LA_PRID_VENDOR_MASK)
+#define	LA_PRID_SERIES(id) \
+	(((id) >> LA_PRID_SERIES_SHIFT) & LA_PRID_SERIES_MASK)
+#define	LA_PRID_MODEL(id) \
+	(((id) >> LA_PRID_MODEL_SHIFT) & LA_PRID_MODEL_MASK)
+#define	LA_PRID_REV(id) \
+	((id) & LA_PRID_REV_MASK)
+
 /* CPUCFG registers */
-#define	CPUCFG0		0x0
+#define	LA_CPUCFG_PRID		_U(0x0)
+#define	LA_CPUCFG_ARCH		_U(0x1)
+#define	LA_CPUCFG_EXT1		_U(0x2)
+#define	LA_CPUCFG_EXT2		_U(0x3)
+#define	LA_CPUCFG_FREQ		_U(0x4)
+#define	LA_CPUCFG_FREQ_SCALE	_U(0x5)
+#define	LA_CPUCFG_PMU		_U(0x6)
+#define	LA_CPUCFG_CACHE_INFO	_U(0x10)
+#define	LA_CPUCFG_CACHE_L1I	_U(0x11)
+#define	LA_CPUCFG_CACHE_L1D	_U(0x12)
+#define	LA_CPUCFG_CACHE_L2	_U(0x13)
+#define	LA_CPUCFG_CACHE_L3	_U(0x14)
 
-#define	CPUCFG1			0x1
-#define CCFG1_ARCH_MASK	_U(0x3)
-#define	CCFG1_LA32_LITE		_U(0)
-#define	CCFG1_LA32		_U(1)
-#define	CCFG1_LA64		_U(2)
-#define	CCFG1_PGMMU		(_U(1) << 2)
-#define	CCFG1_IOCSR		(_U(1) << 3)
-#define	CCFG1_UAL		(_U(1) << 20)
-#define	CCFG1_CRC		(_U(1) << 25)
+#define	LA_CPUCFG1_ISA_MASK	_U(0x3)
+#define	LA_ISA_LA32R		_U(0)
+#define	LA_ISA_LA32		_U(1)
+#define	LA_ISA_LA64		_U(2)
+#define	LA_CPUCFG1_PGMMU	(_U(1) << 2)
+#define	LA_CPUCFG1_IOCSR	(_U(1) << 3)
+#define	LA_CPUCFG1_PALEN_SHIFT	4
+#define	LA_CPUCFG1_PALEN_MASK	_U(0xff)
+#define	LA_CPUCFG1_VALEN_SHIFT	12
+#define	LA_CPUCFG1_VALEN_MASK	_U(0xff)
+#define	LA_CPUCFG1_UAL		(_U(1) << 20)
+#define	LA_CPUCFG1_RI		(_U(1) << 21)
+#define	LA_CPUCFG1_EP		(_U(1) << 22)
+#define	LA_CPUCFG1_RPLV		(_U(1) << 23)
+#define	LA_CPUCFG1_HUGEPG	(_U(1) << 24)
+#define	LA_CPUCFG1_CRC32	(_U(1) << 25)
+#define	LA_CPUCFG1_MSGINT	(_U(1) << 26)
 
-#define	CPUCFG2			0x2
-#define	CCFG2_FP		(_U(1) << 0)
-#define	CCFG2_FP_SP		(_U(1) << 1)
-#define	CCFG2_FP_DP		(_U(1) << 2)
-#define	CCFG2_LSX		(_U(1) << 6)
-#define	CCFG2_LASX		(_U(1) << 7)
-#define	CCFG2_COMPLEX		(_U(1) << 8)
-#define	CCFG2_CRYPTO		(_U(1) << 9)
-#define	CCFG2_LVZ		(_U(1) << 10)
-#define	CCFG2_LLFTP		(_U(1) << 14)
-#define	CCFG2_LBT_X86		(_U(1) << 18)
-#define	CCFG2_LBT_ARM		(_U(1) << 19)
-#define	CCFG2_LBT_MIPS		(_U(1) << 20)
-#define	CCFG2_LSPW		(_U(1) << 21)
-#define	CCFG2_LAM		(_U(1) << 22)
-#define	CCFG2_HPTW		(_U(1) << 24)
-#define	CCFG2_LAM_BH		(_U(1) << 27)
-#define	CCFG2_LAMCAS		(_U(1) << 28)
+#define	LA_CPUCFG2_FP		(_U(1) << 0)
+#define	LA_CPUCFG2_FP_SP	(_U(1) << 1)
+#define	LA_CPUCFG2_FP_DP	(_U(1) << 2)
+#define	LA_CPUCFG2_FP_VER_SHIFT	3
+#define	LA_CPUCFG2_FP_VER_MASK	_U(0x7)
+#define	LA_CPUCFG2_LSX		(_U(1) << 6)
+#define	LA_CPUCFG2_LASX		(_U(1) << 7)
+#define	LA_CPUCFG2_COMPLEX	(_U(1) << 8)
+#define	LA_CPUCFG2_CRYPTO	(_U(1) << 9)
+#define	LA_CPUCFG2_LVZ		(_U(1) << 10)
+#define	LA_CPUCFG2_LVZ_VER_SHIFT	11
+#define	LA_CPUCFG2_LVZ_VER_MASK	_U(0x7)
+#define	LA_CPUCFG2_LLFTP	(_U(1) << 14)
+#define	LA_CPUCFG2_LLFTP_VER_SHIFT	15
+#define	LA_CPUCFG2_LLFTP_VER_MASK	_U(0x7)
+#define	LA_CPUCFG2_LBT_X86	(_U(1) << 18)
+#define	LA_CPUCFG2_LBT_ARM	(_U(1) << 19)
+#define	LA_CPUCFG2_LBT_MIPS	(_U(1) << 20)
+#define	LA_CPUCFG2_LSPW		(_U(1) << 21)
+#define	LA_CPUCFG2_LAM		(_U(1) << 22)
+#define	LA_CPUCFG2_HPTW		(_U(1) << 24)
+#define	LA_CPUCFG2_FRECIPE	(_U(1) << 25)
+#define	LA_CPUCFG2_DIV32	(_U(1) << 26)
+#define	LA_CPUCFG2_LAM_BH	(_U(1) << 27)
+#define	LA_CPUCFG2_LAMCAS	(_U(1) << 28)
+#define	LA_CPUCFG2_LLACQ_SCREL	(_U(1) << 29)
+#define	LA_CPUCFG2_SCQ		(_U(1) << 30)
 
-#define	CPUCFG3			0x3
-#define	CCFG3_CCDMA		(_U(1) << 0)
-#define	CCFG3_SFB		(_U(1) << 1)
+#define	LA_CPUCFG3_CCDMA	(_U(1) << 0)
+#define	LA_CPUCFG3_SFB		(_U(1) << 1)
+#define	LA_CPUCFG3_UCACC	(_U(1) << 2)
+#define	LA_CPUCFG3_LLEXC	(_U(1) << 3)
+#define	LA_CPUCFG3_SCDLY	(_U(1) << 4)
+#define	LA_CPUCFG3_LLDBAR	(_U(1) << 5)
+#define	LA_CPUCFG3_ITLBHMC	(_U(1) << 6)
+#define	LA_CPUCFG3_ICHMC	(_U(1) << 7)
+#define	LA_CPUCFG3_SPW_LVL_SHIFT	8
+#define	LA_CPUCFG3_SPW_LVL_MASK	_U(0x7)
+#define	LA_CPUCFG3_SPW_HP_HF	(_U(1) << 11)
+#define	LA_CPUCFG3_RVA		(_U(1) << 12)
+#define	LA_CPUCFG3_RVAMAX_SHIFT	13
+#define	LA_CPUCFG3_RVAMAX_MASK	_U(0xf)
+#define	LA_CPUCFG3_LD_SEQ_SA	(_U(1) << 23)
 
-#define	CPUCFG4		0x4
+#define	LA_CPUCFG6_PMP		(_U(1) << 0)
+#define	LA_CPUCFG6_PMVER_SHIFT	1
+#define	LA_CPUCFG6_PMVER_MASK	_U(0x7)
+#define	LA_CPUCFG6_PMNUM_SHIFT	4
+#define	LA_CPUCFG6_PMNUM_MASK	_U(0xf)
+#define	LA_CPUCFG6_PMBITS_SHIFT	8
+#define	LA_CPUCFG6_PMBITS_MASK	_U(0x3f)
+#define	LA_CPUCFG6_UPM		(_U(1) << 14)
 
-#define	CPUCFG5		0x5
+#define	LA_CPUCFG16_L1_IU_PRESENT	(_U(1) << 0)
+#define	LA_CPUCFG16_L1_IU_UNIFY		(_U(1) << 1)
+#define	LA_CPUCFG16_L1_D_PRESENT	(_U(1) << 2)
+#define	LA_CPUCFG16_L2_IU_PRESENT	(_U(1) << 3)
+#define	LA_CPUCFG16_L2_IU_UNIFY		(_U(1) << 4)
+#define	LA_CPUCFG16_L2_IU_PRIV		(_U(1) << 5)
+#define	LA_CPUCFG16_L2_IU_INCL		(_U(1) << 6)
+#define	LA_CPUCFG16_L2_D_PRESENT	(_U(1) << 7)
+#define	LA_CPUCFG16_L2_D_PRIV		(_U(1) << 8)
+#define	LA_CPUCFG16_L2_D_INCL		(_U(1) << 9)
+#define	LA_CPUCFG16_L3_IU_PRESENT	(_U(1) << 10)
+#define	LA_CPUCFG16_L3_IU_UNIFY		(_U(1) << 11)
+#define	LA_CPUCFG16_L3_IU_PRIV		(_U(1) << 12)
+#define	LA_CPUCFG16_L3_IU_INCL		(_U(1) << 13)
+#define	LA_CPUCFG16_L3_D_PRESENT	(_U(1) << 14)
+#define	LA_CPUCFG16_L3_D_PRIV		(_U(1) << 15)
+#define	LA_CPUCFG16_L3_D_INCL		(_U(1) << 16)
 
-#define	CPUCFG6		0x6
-#define	CCFG6_PMP	(_U(1) << 0)
-#define	CCFG6_UPM	(_U(1) << 14)
+#define	LA_CACHE_WAYS_MASK	_U(0xffff)
+#define	LA_CACHE_SETS_SHIFT	16
+#define	LA_CACHE_SETS_MASK	_U(0xff)
+#define	LA_CACHE_LINE_SHIFT	24
+#define	LA_CACHE_LINE_MASK	_U(0x7f)
 
 /* CSR registers */
 #define	LA_CSR_CRMD		0x0
@@ -318,6 +403,9 @@
 #define	LA_IOCSRF_FLATMODE		(_UL(1) << 10)
 #define	LA_IOCSRF_VM		(_UL(1) << 11)
 
+#define LA_IOCSR_VENDOR     0x10
+#define LA_IOCSR_CPUNAME    0x20
+
 #define	LA_IOCSR_NODECNT		0x408
 #define	LA_IOCSR_MISC_FUNC 	0x420
 #define	LA_IOCSR_MISC_FUNC_SOFT_INT 	(_UL(1) << 10)
@@ -385,6 +473,8 @@
 #define	LA_FPU_CSR_INE_X		_UL(0x01000000)
 #define	LA_FPU_CSR_ALL_E		_UL(0x0000001f)
 
+#ifdef _KERNEL
+
 /* CSR operations */
 #define	la_csrrd(reg) \
 ({ u_long val;        \
@@ -444,6 +534,8 @@
 #define	la_iocsr_read64(reg)	la_iocsrrd_d(reg)
 #define	la_iocsr_write32(val, reg)	la_iocsrwr_w(val, reg)
 #define	la_iocsr_write64(val, reg)	la_iocsrwr_d(val, reg)
+
+#endif /* _KERNEL */
 
 
 #endif /* !_MACHINE_LOONGARCH_H_ */

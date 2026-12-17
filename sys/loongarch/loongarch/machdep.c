@@ -131,7 +131,7 @@ static void
 cpu_startup(void *dummy)
 {
 
-	printcpuinfo(0);
+	la_cpu_report(0);
 
 	printf("real memory  = %ju (%ju MB)\n", ptoa((uintmax_t)realmem),
 	    ptoa((uintmax_t)realmem) / (1024 * 1024));
@@ -909,7 +909,7 @@ initloongarch(struct loongarch_bootparams *bp)
 	/*
 	 * Identify CPU/ISA features.
 	 */
-	identify_cpu(0);
+	la_cpu_probe(0);
 
 	/* setup EENTRY */
 	la_csr_write64((uint64_t)cpu_exception_handler, LA_CSR_EENTRY);

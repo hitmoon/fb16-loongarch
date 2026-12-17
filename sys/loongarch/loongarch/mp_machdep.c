@@ -205,7 +205,7 @@ init_secondary(uint32_t cpuid)
 	la_csr_write64((uint64_t)pcpup, PERCPU_BASE_KSAVE);
 
 	/* cpu identify */
-	identify_cpu(cpuid);
+	la_cpu_probe(cpuid);
 	/* Configure per-CPU CSRs: ASID and page table walker. */
 	asid_init(cpuid);
 	pt_walker_init(cpuid);
@@ -986,7 +986,7 @@ cpu_mp_announce(void)
 		if (cpu == 0)
 			continue;
 
-		printcpuinfo(cpu);
+		la_cpu_report(cpu);
 	}
 }
 

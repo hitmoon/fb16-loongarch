@@ -130,4 +130,25 @@ __ElfType(Auxinfo);
 #define	R_LARCH_GOT_PCADD_HI20	130
 #define	R_LARCH_GOT_PCADD_LO12	131
 
+/* Flags passed in AT_HWCAP */
+#define	LA_HWCAP_CPUCFG		(1UL << 0)
+#define	LA_HWCAP_LAM		(1UL << 1)
+#define	LA_HWCAP_UAL		(1UL << 2)
+#define	LA_HWCAP_FPU		(1UL << 3)
+#define	LA_HWCAP_LSX		(1UL << 4)
+#define	LA_HWCAP_LASX		(1UL << 5)
+#define	LA_HWCAP_CRC32		(1UL << 6)
+#define	LA_HWCAP_COMPLEX	(1UL << 7)
+#define	LA_HWCAP_CRYPTO		(1UL << 8)
+#define	LA_HWCAP_LVZ		(1UL << 9)	/* Unsupported, never set. */
+#define	LA_HWCAP_LBT_X86	(1UL << 10)	/* Unsupported, never set. */
+#define	LA_HWCAP_LBT_ARM	(1UL << 11)	/* Unsupported, never set. */
+#define	LA_HWCAP_LBT_MIPS	(1UL << 12)	/* Unsupported, never set. */
+#define	LA_HWCAP_PTW		(1UL << 13)
+#define	LA_HWCAP_LSPW		(1UL << 14)
+#define	LA_HWCAP_SCQ		(1UL << 15)
+#define	LA_HWCAP_LAM_BH		(1UL << 16)
+#define	LA_HWCAP_LAMCAS		(1UL << 17)
+#define	LA_HWCAP_DIV32		(1UL << 18)
+
 #endif /* !_MACHINE_ELF_H_ */

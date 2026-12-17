@@ -133,11 +133,11 @@ loongarch_timer_get_timebase(device_t dev, uint32_t *freq)
 	uint32_t base_freq;
 	uint32_t cfm, cfd;
 
-	res = read_cpucfg(CPUCFG2);
-	if (!(res & CCFG2_LLFTP))
+	res = la_cpucfg_read(LA_CPUCFG_EXT1);
+	if (!(res & LA_CPUCFG2_LLFTP))
 		return (ENXIO);
-	base_freq = read_cpucfg(CPUCFG4);
-	res = read_cpucfg(CPUCFG5);
+	base_freq = la_cpucfg_read(LA_CPUCFG_FREQ);
+	res = la_cpucfg_read(LA_CPUCFG_FREQ_SCALE);
 	cfm = res & 0xffff;
 	cfd = (res >> 16) & 0xffff;
 
