@@ -50,6 +50,7 @@ __vdso_gettc(const struct vdso_timehands *th, u_int *tc)
 	if (th->th_algo != VDSO_TH_ALGO_LOONGARCH_RDTIME)
 		return (ENOSYS);
 
+	__asm __volatile("dbar 0" ::: "memory");
 	*tc = loongarch_rdtime();
 	return (0);
 }
