@@ -556,6 +556,7 @@ do_trap_user(struct trapframe *frame)
 		}
 		fpe_state_load(td);
 		critical_exit();
+		userret(td, frame);
 		break;
 	case ECODE_SXD:
 		/*
@@ -588,6 +589,7 @@ do_trap_user(struct trapframe *frame)
 		}
 		fpe_state_load(td);
 		critical_exit();
+		userret(td, frame);
 		break;
 	case ECODE_ASXD:
 		/*
@@ -627,6 +629,7 @@ do_trap_user(struct trapframe *frame)
 		}
 		fpe_state_load(td);
 		critical_exit();
+		userret(td, frame);
 		break;
 	case ECODE_BTD:
 		/* LBT (binary translation) is not managed; SIGILL. */
@@ -708,11 +711,9 @@ do_trap_user(struct trapframe *frame)
 		userret(td, frame);
 		break;
 	default:
-		frame->tf_crmd = la_csr_read64(LA_CSR_CRMD);
-		frame->tf_euen = la_csr_read64(LA_CSR_EUEN);
-		frame->tf_ecfg = la_csr_read64(LA_CSR_ECFG);
-		dump_regs(frame);
-		panic("Unknown userland exception %lx, trap value %lx\n",
-		    exception, frame->tf_badvaddr);
+		call_trapsignal(td, SIGBUS, BUS_OBJERR,
+		    (void *)frame->tf_era, exception);
+		userret(td, frame);
+		break;
 	}
 }
