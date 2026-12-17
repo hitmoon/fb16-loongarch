@@ -373,6 +373,17 @@ handle_efi_map_entry(struct efi_md *p, void *argp)
 	bool exclude = *(bool *)argp;
 
 	switch (p->md_type) {
+	case EFI_MD_TYPE_NULL:
+		if ((p->md_attr & EFI_MD_ATTR_WB) == 0)
+			break;
+		/* FALLTHROUGH */
+	case EFI_MD_TYPE_FIRMWARE:
+		/*
+		 * ACPI NVS and write-back reserved RAM may hold firmware
+		 * tables (e.g. RSDP/XSDT). Map into the DMAP, but exclude
+		 * from phys_avail.
+		 */
+		/* FALLTHROUGH */
 	case EFI_MD_TYPE_RECLAIM:
 		/*
 		 * The recomended location for ACPI tables. Map into the
@@ -430,11 +441,9 @@ exclude_efi_map_entries(struct efi_map_header *efihdr)
 
 /*
  * Map the passed in VA in EFI space to a void * using the efi memory table to
- * find the PA and return it in the DMAP, if it exists. We're used between the
- * calls to pmap_bootstrap() and physmem_init_kernel_globals() to parse CFG
- * tables We assume that either the entry you are mapping fits within its page,
- * or if it spills to the next page, that's contiguous in PA and in the DMAP.
- * All observed tables obey the first part of this precondition.
+ * find the PA and return it via pmap_mapbios() (which uses DMAP when backed
+ * by mapped RAM and falls back to an early BIOS VA slot otherwise). We assume
+ * that either the entry fits within its page, or spills contiguously in PA.
  */
 struct early_map_data
 {
@@ -460,14 +469,14 @@ efi_early_map_entry(struct efi_md *p, void *argp)
 }
 
 static void *
-efi_early_map(vm_offset_t va)
+efi_early_map(vm_offset_t va, vm_size_t size)
 {
 	struct early_map_data emd = { .va = va };
 
 	foreach_efi_map_entry(efihdr, efi_early_map_entry, &emd);
 	if (emd.pa == 0)
 		return NULL;
-	return (void *)PHYS_TO_DMAP(emd.pa);
+	return (pmap_mapbios(emd.pa, size));
 }
 
 
@@ -481,9 +490,12 @@ static void
 exclude_efi_memreserve(vm_offset_t efi_systbl_phys)
 {
 	struct efi_systbl *systbl;
+	uint64_t st_cfgtbl;
+	u_long st_entries, i;
 	efi_guid_t efi_memreserve = LINUX_EFI_MEMRESERVE_TABLE;
 
-	systbl = (struct efi_systbl *)PHYS_TO_DMAP(efi_systbl_phys);
+	systbl = (struct efi_systbl *)pmap_mapbios(efi_systbl_phys,
+	    sizeof(*systbl));
 	if (systbl == NULL) {
 		printf("can't map systbl\n");
 		return;
@@ -491,8 +503,12 @@ exclude_efi_memreserve(vm_offset_t efi_systbl_phys)
 	if (systbl->st_hdr.th_sig != EFI_SYSTBL_SIG) {
 		printf("Bad signature for systbl %#lx\n",
 		    systbl->st_hdr.th_sig);
+		pmap_unmapbios(systbl, sizeof(*systbl));
 		return;
 	}
+	st_cfgtbl = systbl->st_cfgtbl;
+	st_entries = systbl->st_entries;
+	pmap_unmapbios(systbl, sizeof(*systbl));
 
 	/*
 	 * We don't yet have the pmap system booted enough to create a pmap for
@@ -503,16 +519,24 @@ exclude_efi_memreserve(vm_offset_t efi_systbl_phys)
 	 * noted below.
 	 */
 	/* Failsafe: st_entries should == 0 in this case. */
-	if (systbl->st_cfgtbl == 0)
+	if (st_cfgtbl == 0)
 		return;
-	for (int i = 0; i < systbl->st_entries; i++) {
+	for (i = 0; i < st_entries; i++) {
 		struct efi_cfgtbl *cfgtbl;
 		struct linux_efi_memreserve *mr;
+		efi_guid_t ct_guid;
+		vm_paddr_t mr_pa, mr_next;
+		uint32_t mr_count, j;
+		vm_size_t mr_sz;
 
-		cfgtbl = efi_early_map(systbl->st_cfgtbl + i * sizeof(*cfgtbl));
+		cfgtbl = efi_early_map(st_cfgtbl +
+		    (vm_offset_t)i * sizeof(*cfgtbl), sizeof(*cfgtbl));
 		if (cfgtbl == NULL)
-			panic("Can't map the config table entry %d\n", i);
-		if (memcmp(&cfgtbl->ct_guid, &efi_memreserve,
+			panic("Can't map the config table entry %lu\n", i);
+		ct_guid = cfgtbl->ct_guid;
+		mr_pa = (vm_paddr_t)cfgtbl->ct_data;
+		pmap_unmapbios(cfgtbl, sizeof(*cfgtbl));
+		if (memcmp(&ct_guid, &efi_memreserve,
 		    sizeof(efi_guid_t)) != 0)
 			continue;
 
@@ -522,22 +546,34 @@ exclude_efi_memreserve(vm_offset_t efi_systbl_phys)
 		 * after a SetVirtualAddressMap(). The list's mr_next pointer
 		 * is also a PA.
 		 */
-		mr = (struct linux_efi_memreserve *)PHYS_TO_DMAP(
-			(vm_offset_t)cfgtbl->ct_data);
-		while (true) {
-			for (int j = 0; j < mr->mr_count; j++) {
-				struct linux_efi_memreserve_entry *mre;
-
-				mre = &mr->mr_entry[j];
-				physmem_exclude_region(mre->mre_base,
-				    mre->mre_size,
-				    EXFLAG_NODUMP | EXFLAG_NOALLOC);
-			}
-			if (mr->mr_next == 0)
+		while (mr_pa != 0) {
+			mr = (struct linux_efi_memreserve *)pmap_mapbios(mr_pa,
+			    sizeof(*mr));
+			if (mr == NULL)
 				break;
-			mr = (struct linux_efi_memreserve *)
-			    PHYS_TO_DMAP(mr->mr_next);
-		};
+			mr_count = mr->mr_count;
+			mr_next = mr->mr_next;
+			pmap_unmapbios(mr, sizeof(*mr));
+
+			if (mr_count > 0) {
+				mr_sz = sizeof(*mr) + (vm_size_t)mr_count *
+				    sizeof(mr->mr_entry[0]);
+				mr = (struct linux_efi_memreserve *)pmap_mapbios(
+				    mr_pa, mr_sz);
+				if (mr == NULL)
+					break;
+				for (j = 0; j < mr_count; j++) {
+					struct linux_efi_memreserve_entry *mre;
+
+					mre = &mr->mr_entry[j];
+					physmem_exclude_region(mre->mre_base,
+					    mre->mre_size,
+					    EXFLAG_NODUMP | EXFLAG_NOALLOC);
+				}
+				pmap_unmapbios(mr, mr_sz);
+			}
+			mr_pa = mr_next;
+		}
 	}
 
 }
@@ -546,10 +582,10 @@ exclude_efi_memreserve(vm_offset_t efi_systbl_phys)
 /*
  * Find the ACPI RSDP physical address from the EFI system table's
  * configuration table (ACPI 2.0 GUID).  Mirrors exclude_efi_memreserve():
- * the system table and the table pointers are reached via PHYS_TO_DMAP;
- * st_cfgtbl itself is a VA in the firmware's address space, so each entry
- * is mapped with efi_early_map().  Used by AcpiOsGetRootPointer() before
- * ACPICA is fully initialized, so the uart console can find the SPCR.
+ * the system table is mapped via pmap_mapbios(); st_cfgtbl itself is a VA
+ * in the firmware's address space, so each entry is mapped with
+ * efi_early_map().  Used by AcpiOsGetRootPointer() before ACPICA is fully
+ * initialized, so the uart console can find the SPCR.
  */
 /*
  * Set by try_load_dtb() once OF_init() succeeds, i.e. the loader actually
@@ -563,11 +599,12 @@ vm_paddr_t
 loongarch_efi_acpi_rsdp(void)
 {
 	struct efi_systbl *systbl;
+	uint64_t st_cfgtbl;
+	u_long st_entries, i;
 	/* ACPI 2.0 Table GUID (8868e871-e4f1-11d3-bc22-0080c73c8881). */
 	efi_guid_t acpi_guid =
 	    {0x8868e871,0xe4f1,0x11d3,
 	    {0xbc,0x22,0x00,0x80,0xc7,0x3c,0x88,0x81}};
-	int i;
 
 	/*
 	 * Prefer FDT when a device tree was passed (QEMU): report "no ACPI" so
@@ -580,22 +617,34 @@ loongarch_efi_acpi_rsdp(void)
 
 	if (efi_systbl_phys == 0)
 		return (0);
-	systbl = (struct efi_systbl *)PHYS_TO_DMAP(efi_systbl_phys);
-	if (systbl == NULL ||
-	    systbl->st_hdr.th_sig != EFI_SYSTBL_SIG ||
-	    systbl->st_cfgtbl == 0)
+	systbl = (struct efi_systbl *)pmap_mapbios(efi_systbl_phys,
+	    sizeof(*systbl));
+	if (systbl == NULL)
 		return (0);
+	if (systbl->st_hdr.th_sig != EFI_SYSTBL_SIG ||
+	    systbl->st_cfgtbl == 0) {
+		pmap_unmapbios(systbl, sizeof(*systbl));
+		return (0);
+	}
+	st_cfgtbl = systbl->st_cfgtbl;
+	st_entries = systbl->st_entries;
+	pmap_unmapbios(systbl, sizeof(*systbl));
 
-	for (i = 0; i < systbl->st_entries; i++) {
+	for (i = 0; i < st_entries; i++) {
 		struct efi_cfgtbl *cfgtbl;
+		efi_guid_t ct_guid;
+		vm_paddr_t ct_data;
 
-		cfgtbl = efi_early_map(systbl->st_cfgtbl +
-		    (vm_offset_t)i * sizeof(*cfgtbl));
+		cfgtbl = efi_early_map(st_cfgtbl +
+		    (vm_offset_t)i * sizeof(*cfgtbl), sizeof(*cfgtbl));
 		if (cfgtbl == NULL)
 			continue;
-		if (memcmp(&cfgtbl->ct_guid, &acpi_guid,
+		ct_guid = cfgtbl->ct_guid;
+		ct_data = (vm_paddr_t)cfgtbl->ct_data;
+		pmap_unmapbios(cfgtbl, sizeof(*cfgtbl));
+		if (memcmp(&ct_guid, &acpi_guid,
 		    sizeof(efi_guid_t)) == 0)
-			return ((vm_paddr_t)cfgtbl->ct_data);
+			return (ct_data);
 	}
 
 	return (0);
@@ -636,15 +685,118 @@ try_load_dtb(caddr_t kmdp)
 }
 #endif
 
+static int
+la_cache_cacop_target(const struct la_cache_info *ci)
+{
+
+	if (ci->type == LA_CACHE_TYPE_INST)
+		return (-1);
+
+	switch (ci->level) {
+	case 1:
+		if (ci->type == LA_CACHE_TYPE_UNIFIED)
+			return (0);
+		if (ci->type == LA_CACHE_TYPE_DATA)
+			return (1);
+		return (-1);
+	case 2:
+		if (ci->type == LA_CACHE_TYPE_DATA ||
+		    ci->type == LA_CACHE_TYPE_UNIFIED)
+			return (2);
+		return (-1);
+	case 3:
+		if (ci->type == LA_CACHE_TYPE_DATA ||
+		    ci->type == LA_CACHE_TYPE_UNIFIED)
+			return (3);
+		return (-1);
+	default:
+		return (-1);
+	}
+}
+
+static __inline void
+la_cacop_hit_wbinv(int target, uintptr_t addr)
+{
+
+	switch (target) {
+	case 0:
+		__asm __volatile("cacop 0x10, %0, 0" :: "r"(addr) : "memory");
+		break;
+	case 1:
+		__asm __volatile("cacop 0x11, %0, 0" :: "r"(addr) : "memory");
+		break;
+	case 2:
+		__asm __volatile("cacop 0x12, %0, 0" :: "r"(addr) : "memory");
+		break;
+	case 3:
+		__asm __volatile("cacop 0x13, %0, 0" :: "r"(addr) : "memory");
+		break;
+	}
+}
+
+void
+loongarch_dcache_wbinv_range(void *addr, vm_size_t size)
+{
+	const struct la_cpu_caps *caps;
+	uintptr_t eva, line, p, sva;
+	int target;
+	u_int i;
+
+	if (size == 0 || addr == NULL)
+		return;
+	caps = &la_cpus[0];
+
+	eva = (uintptr_t)addr + size;
+	for (i = 0; i < caps->cache_cnt; i++) {
+		target = la_cache_cacop_target(&caps->caches[i]);
+		if (target < 0)
+			continue;
+		line = caps->caches[i].line_size;
+		if (line == 0)
+			continue;
+		sva = (uintptr_t)addr & ~(line - 1);
+		for (p = sva; p < eva; p += line)
+			la_cacop_hit_wbinv(target, p);
+	}
+	__asm __volatile("dbar 0" ::: "memory");
+}
+
 static void
 cache_setup(void)
 {
+	const struct la_cpu_caps *caps;
+	const struct la_cache_info *ci;
+	uint32_t dline, iline, idline;
+	u_int i;
 
-	/* TODO */
-
-	dcache_line_size = 0;
-	icache_line_size = 0;
-	idcache_line_size = 0;
+	caps = &la_cpus[0];
+	dline = iline = idline = 0;
+	for (i = 0; i < caps->cache_cnt; i++) {
+		ci = &caps->caches[i];
+		switch (ci->type) {
+		case LA_CACHE_TYPE_INST:
+			if (iline == 0 || ci->line_size < iline)
+				iline = ci->line_size;
+			break;
+		case LA_CACHE_TYPE_DATA:
+			if (dline == 0 || ci->line_size < dline)
+				dline = ci->line_size;
+			break;
+		case LA_CACHE_TYPE_UNIFIED:
+			if (dline == 0 || ci->line_size < dline)
+				dline = ci->line_size;
+			if (iline == 0 || ci->line_size < iline)
+				iline = ci->line_size;
+			break;
+		default:
+			break;
+		}
+		if (idline == 0 || ci->line_size < idline)
+			idline = ci->line_size;
+	}
+	dcache_line_size = dline;
+	icache_line_size = iline;
+	idcache_line_size = idline;
 }
 
 /*

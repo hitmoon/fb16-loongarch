@@ -120,7 +120,7 @@ ged_write_1(vm_offset_t offset, uint8_t val)
 {
 
 	__compiler_membar();
-	*(volatile uint8_t *)PHYS_TO_DMAP(ged_paddr + offset) = val;
+	*(volatile uint8_t *)(DMW0_BASE_ADDRESS | (ged_paddr + offset)) = val;
 	__compiler_membar();
 }
 
