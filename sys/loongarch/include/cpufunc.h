@@ -115,7 +115,10 @@ static inline unsigned long rdtime(void)
 extern int64_t dcache_line_size;
 extern int64_t icache_line_size;
 
-#define	cpu_dcache_wbinv_range(a, s)
+void loongarch_dcache_wbinv_range(void *addr, vm_size_t size);
+
+#define	cpu_dcache_wbinv_range(a, s) \
+	loongarch_dcache_wbinv_range((a), (s))
 #define	cpu_dcache_inv_range(a, s)
 #define	cpu_dcache_wb_range(a, s)
 

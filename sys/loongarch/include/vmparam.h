@@ -150,8 +150,7 @@
 #define	DMAP_MAX_PHYSADDR	(dmap_phys_max)
 
 /* True if pa is in the dmap range */
-#define	PHYS_IN_DMAP(pa)	((pa) >= DMAP_MIN_PHYSADDR && \
-    (pa) < DMAP_MAX_PHYSADDR)
+#define	PHYS_IN_DMAP(pa)	phys_in_dmap((pa))
 /* True if va is in the dmap range */
 #define	VIRT_IN_DMAP(va)	((va) >= DMAP_MIN_ADDRESS && \
     (va) < (dmap_max_addr))
@@ -237,6 +236,8 @@
 #define	UMA_USE_DMAP
 
 #ifndef LOCORE
+int	phys_in_dmap(vm_paddr_t pa);
+int	phys_in_dmap_range(vm_paddr_t pa, vm_size_t size);
 extern vm_paddr_t dmap_phys_base;
 extern vm_paddr_t dmap_phys_max;
 extern vm_offset_t dmap_max_addr;

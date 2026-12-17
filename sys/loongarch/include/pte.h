@@ -133,7 +133,7 @@ typedef	uint64_t	pn_t;		/* page number */
 				PTE_WUC | PTE_P | PTE_G)
 #define PTE_HI_MASK			0xffff000000000000ULL
 
-#define PTE_PROMOTE (PTE_V | PTE_D | PTE_G | PTE_U | PTE_SW_MANAGED | \
+#define PTE_PROMOTE (PTE_V | PTE_D | PTE_G | PTE_U | PTE_P | PTE_SW_MANAGED | \
 				PTE_SW_WIRED | PTE_W | PTE_NR | PTE_NX | PTE_MAT_MASK)
 
 #define PPNS						L3_SHIFT
