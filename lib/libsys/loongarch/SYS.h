@@ -30,7 +30,7 @@
 #include <machine/asm.h>
 
 #define	_SYSCALL(name)						\
-	li.d	$a7, SYS_ ## name;				\
+	li.d	$t0, SYS_ ## name;				\
 	syscall	0
 
 #ifndef _SYSCALL_BODY
