@@ -127,7 +127,7 @@ ENTRY(copyout)
 	add.d	$a3, $a1, $a2
 	bltu	$a3, $a1, copyio_fault_nopcb
 	li.d	$a4, VM_MAXUSER_ADDRESS
-	bgeu	$a3, $a4, copyio_fault_nopcb
+	bgtu	$a3, $a4, copyio_fault_nopcb
 
 	copycommon
 
@@ -146,7 +146,7 @@ ENTRY(copyin)
 	add.d	$a3, $a0, $a2
 	bltu	$a3, $a0, copyio_fault_nopcb
 	li.d	$a4, VM_MAXUSER_ADDRESS
-	bgeu	$a3, $a4, copyio_fault_nopcb
+	bgtu	$a3, $a4, copyio_fault_nopcb
 
 	copycommon
 
