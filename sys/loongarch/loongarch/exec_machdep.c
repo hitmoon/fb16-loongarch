@@ -264,6 +264,13 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 	/* Exec drops any inherited watchpoints. */
 	td->td_md.md_watch.active_mask = 0;
 	td->td_md.md_ss_active = 0;
+	if (td == curthread) {
+		register_t intr;
+
+		intr = intr_disable();
+		la_watch_load(td);
+		intr_restore(intr);
+	}
 
 	if ((pcb->pcb_fpflags & (PCB_FP_STARTED | PCB_FP_LSX_STARTED |
 	    PCB_FP_LASX_STARTED)) != 0) {
@@ -553,6 +560,16 @@ sendsig(sig_t catcher, ksiginfo_t *ksi, sigset_t *mask)
 		CTR2(KTR_SIG, "sendsig: sigexit td=%p fp=%p", td, fp);
 		PROC_LOCK(p);
 		sigexit(td, SIGILL);
+	}
+
+	/* Do not single-step through the signal handler. */
+	if (td->td_md.md_ss_active != 0) {
+		register_t intr;
+
+		intr = intr_disable();
+		td->td_md.md_ss_active = 0;
+		la_watch_load(td);
+		intr_restore(intr);
 	}
 
 	tf->tf_a[0] = sig;
