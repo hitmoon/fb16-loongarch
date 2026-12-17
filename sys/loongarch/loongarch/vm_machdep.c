@@ -230,13 +230,18 @@ SYSINIT(la_poweroff, SI_SUB_DRIVERS, SI_ORDER_ANY, la_poweroff_register, NULL);
  * blindly copying the full 1KB+ pcb_vregs buffer when FP/LSX/LASX is inactive.
  */
 static void
-cpu_copy_pcb_state(struct pcb *dst, struct pcb *src, struct thread *src_td)
+cpu_copy_pcb_state(struct pcb *dst, struct pcb *src, struct thread *src_td,
+    bool copy_fp)
 {
 	uint64_t fpflags;
 	int i;
 
-	fpflags = src->pcb_fpflags;
-	if ((fpflags & PCB_FP_STARTED) != 0) {
+	memset(dst->pcb_vregs, 0, sizeof(dst->pcb_vregs));
+	dst->pcb_fcsr0 = 0;
+	dst->pcb_fcc = 0;
+	dst->pcb_fpflags = 0;
+	if (copy_fp && (src->pcb_fpflags & PCB_FP_STARTED) != 0) {
+		fpflags = src->pcb_fpflags;
 		if (src_td == curthread) {
 			critical_enter();
 			fpe_state_save(src_td);
@@ -251,8 +256,8 @@ cpu_copy_pcb_state(struct pcb *dst, struct pcb *src, struct thread *src_td)
 		}
 		dst->pcb_fcsr0 = src->pcb_fcsr0;
 		dst->pcb_fcc = src->pcb_fcc;
+		dst->pcb_fpflags = fpflags;
 	}
-	dst->pcb_fpflags = fpflags;
 	dst->pcb_onfault = 0;
 	dst->fp = 0;
 	dst->tp = 0;
@@ -278,7 +283,7 @@ cpu_fork(struct thread *td1, struct proc *p2, struct thread *td2, int flags)
 	    td2->td_kstack_pages * PAGE_SIZE) - 1;
 
 	td2->td_pcb = pcb2;
-	cpu_copy_pcb_state(pcb2, td1->td_pcb, td1);
+	cpu_copy_pcb_state(pcb2, td1->td_pcb, td1, true);
 
 	tf = (struct trapframe *)STACKALIGN((struct trapframe *)pcb2 - 1);
 	*tf = *td1->td_frame;
@@ -349,7 +354,7 @@ cpu_copy_thread(struct thread *td, struct thread *td0)
 {
 
 	*td->td_frame = *td0->td_frame;
-	cpu_copy_pcb_state(td->td_pcb, td0->td_pcb, td0);
+	cpu_copy_pcb_state(td->td_pcb, td0->td_pcb, td0, false);
 
 	td->td_pcb->pcb_s[0] = (uintptr_t)fork_return;
 	td->td_pcb->pcb_s[1] = (uintptr_t)td;
