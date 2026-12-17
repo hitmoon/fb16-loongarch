@@ -27,6 +27,7 @@
 
 #include <machine/asm.h>
 ENTRY(cerror)
+	.hidden	cerror
 	addi.d	$sp, $sp, -16
 	st.d	$a0, $sp, 0
 	st.d	$ra, $sp, 8
