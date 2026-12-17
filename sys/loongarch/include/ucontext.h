@@ -55,14 +55,29 @@ struct fpregs {
 	int		pad;
 };
 
+/*
+ * Optional SIMD extension block embedded in mcontext.  When mcontext flags
+ * _MC_FP_SIMD, mc_simd contains valid vector state.
+ */
+#define	LOONGARCH_SIMD_MAGIC_LSX	0x53580001	/* "SX\1"  */
+#define	LOONGARCH_SIMD_MAGIC_LASX	0x41535801	/* "ASX\1" */
+struct loongarch_simd_ctx {
+	__uint32_t	d_magic;	/* LSX or LASX magic */
+	__uint32_t	d_size;		/* sizeof(this struct) */
+	__uint32_t	d_pad[2];	/* align payload to 16 bytes */
+	__uint8_t	d_regs[32][32];	/* 32 vector regs: low 16 bytes
+					 * valid for LSX, full 32 for LASX */
+};
+
 struct __mcontext {
 	struct gpregs	mc_gpregs;
 	struct fpregs	mc_fpregs;
 	int		mc_flags;
 #define	_MC_FP_VALID 0x1 /* Set when mc_fpregs has valid data */
-#define	_MC_FP_SIMD 0x2 /* SIMD block present; mc_spare[0] -> user ptr */
+#define	_MC_FP_SIMD 0x2 /* Set when mc_simd has valid SIMD data */
 	int		mc_pad;
 	__uint64_t	mc_spare[8];	/* Space for expansion */
+	struct loongarch_simd_ctx mc_simd; /* SIMD vector state */
 };
 
 typedef struct __mcontext mcontext_t;
