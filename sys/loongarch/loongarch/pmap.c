@@ -1779,7 +1779,8 @@ pmap_qenter(void *sva, vm_page_t *ma, int count)
 
 		l3 = pmap_l3(kernel_pmap, va);
 
-		entry = PTE_KERN;
+		entry = (PTE_KERN & ~PTE_MAT_MASK) |
+		    pmap_memattr_bits(m->md.pv_memattr) | PTE_NX;
 		entry |= (pn << L3_SHIFT);
 		pmap_store_nosync(l3, entry);
 
@@ -3334,10 +3335,13 @@ pmap_protect(pmap_t pmap, vm_offset_t sva, vm_offset_t eva, vm_prot_t prot)
 	setmask = 0;
 	if ((prot & VM_PROT_WRITE) == 0)
 		mask |= PTE_W | PTE_D;
+	/*
+	 * Only tighten permissions here.  Do not clear PTE_NX: an execute
+	 * permission upgrade must go through pmap_enter() so that the
+	 * instruction cache is synchronized after the PTE update.
+	 */
 	if ((prot & VM_PROT_EXECUTE) == 0)
 		setmask |= PTE_NX;
-	else
-		mask |= PTE_NX;
 	PMAP_LOCK(pmap);
 	for (; sva < eva; sva = va_next) {
 		l0 = pmap_l0(pmap, sva);
@@ -4111,7 +4115,15 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 	    PTE_NX | PTE_K;
 	if (prot & VM_PROT_EXECUTE)
 		new_l3 &= ~PTE_NX;
-	if (flags & VM_PROT_WRITE)
+	if ((prot & VM_PROT_READ) == 0)
+		new_l3 |= PTE_NR;
+	/*
+	 * PTE_D is the hardware write permission when HW PTW is disabled and
+	 * the dirty bit when HW PTW is enabled; PTE_W is the software write
+	 * permission.  Only mark the mapping dirty when both the mapping and
+	 * the fault grant write access.
+	 */
+	if ((prot & VM_PROT_WRITE) && (flags & VM_PROT_WRITE))
 		new_l3 |= PTE_D;
 	if (prot & VM_PROT_WRITE)
 		new_l3 |= PTE_W;
@@ -4147,6 +4159,13 @@ pmap_enter(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 		KASSERT((va & L2_OFFSET) == 0,
 		    ("pmap_enter: va %#lx unaligned", va));
 		KASSERT(m->psind > 0, ("pmap_enter: m->psind < psind"));
+		/*
+		 * Never create a clean writable 2MB superpage: demotion and
+		 * dirty tracking require a writable L2 leaf to have PTE_D set.
+		 * Drop PTE_W so a subsequent write faults in cleanly.
+		 */
+		if ((new_l3 & (PTE_W | PTE_D)) == PTE_W)
+			new_l3 &= ~PTE_W;
 		rv = pmap_enter_l2(pmap, va, new_l3, flags, m, &lock);
 		goto out;
 	}
@@ -4398,6 +4417,8 @@ pmap_enter_2mpage(pmap_t pmap, vm_offset_t va, vm_page_t m, vm_prot_t prot,
 		new_l2 |= PTE_SW_MANAGED;
 	if ((prot & VM_PROT_EXECUTE) != 0)
 		new_l2 &= ~PTE_NX;
+	if ((prot & VM_PROT_READ) == 0)
+		new_l2 |= PTE_NR;
 	if (va < VM_MAXUSER_ADDRESS)
 		new_l2 |= PTE_U;
 	if (pmap == kernel_pmap)
@@ -4761,6 +4782,8 @@ pmap_enter_quick_locked(pmap_t pmap, vm_offset_t va, vm_page_t m,
 	    PTE_V | PTE_P | pmap_memattr_bits(m->md.pv_memattr) | PTE_NX;
 	if ((prot & VM_PROT_EXECUTE) != 0)
 		newl3 &= ~PTE_NX;
+	if ((prot & VM_PROT_READ) == 0)
+		newl3 |= PTE_NR;
 	if ((m->oflags & VPO_UNMANAGED) == 0)
 		newl3 |= PTE_SW_MANAGED;
 	if (va < VM_MAX_USER_ADDRESS)
@@ -5919,8 +5942,8 @@ restart:
 		va = pv->pv_va;
 		l2 = pmap_l2(pmap, va);
 		oldl2 = pmap_pmd_entry(l2);
-		/* If oldl2 has PTE_W set, then it also has PTE_D set. */
-		if ((oldl2 & PTE_W) != 0 &&
+		/* If oldl2 has PTE_D set, the mapping is dirty and writable. */
+		if ((oldl2 & PTE_D) != 0 &&
 		    pmap_demote_l2_locked(pmap, l2, va, &lock) &&
 		    (oldl2 & PTE_SW_WIRED) == 0) {
 			/*
@@ -5952,8 +5975,8 @@ restart:
 		KASSERT(!(pmap_pmd_entry(l2) & PTE_HUGE),
 		    ("%s: found a 2mpage in page %p's pv list", __func__, m));
 		l3 = pmap_l2_to_l3(l2, pv->pv_va);
-		if ((pmap_pte_entry(l3) & (PTE_D | PTE_W)) == (PTE_D | PTE_W)) {
-			pmap_clear_bits(l3, PTE_D | PTE_W);
+		if ((pmap_pte_entry(l3) & PTE_D) != 0) {
+			pmap_clear_bits(l3, PTE_D);
 			pmap_invalidate_page(pmap, pv->pv_va);
 		}
 		PMAP_UNLOCK(pmap);
