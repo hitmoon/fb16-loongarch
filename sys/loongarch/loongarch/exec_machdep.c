@@ -329,13 +329,14 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	tf = td->td_frame;
 
 	/*
-	 * PRMD supplies the privilege level and the interrupt state for the
-	 * ertn return to user mode.  PPLV must remain PLV3; writes to the
-	 * PIE and PWE bits are permitted, the remaining bits are read-only.
+	 * PRMD supplies the privilege level and the interrupt/watchpoint
+	 * state for the ertn return to user mode.  PPLV must remain PLV3 and
+	 * PIE/PWE must match the current values; changing PIE would return to
+	 * user mode with interrupts disabled and changing PWE would bypass
+	 * watchpoints.
 	 */
 	if ((mcp->mc_gpregs.gp_prmd & LA_CSR_PRMD_PPLV_MASK) != LA_PLV_USER ||
-	    ((mcp->mc_gpregs.gp_prmd ^ tf->tf_prmd) &
-	    ~(LA_CSR_PRMD_PIE | LA_CSR_PRMD_PWE)) != 0)
+	    (mcp->mc_gpregs.gp_prmd ^ tf->tf_prmd) != 0)
 		return (EINVAL);
 
 	has_simd = (mcp->mc_flags & _MC_FP_SIMD) != 0;
