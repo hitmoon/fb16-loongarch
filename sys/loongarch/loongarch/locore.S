@@ -384,11 +384,11 @@ ENTRY(sigcode)
 	addi.d  $a0, $a0, SF_UC
 
 1:
-        li.d    $a7, SYS_sigreturn
+        li.d    $t0, SYS_sigreturn
         syscall	0
 
         /* sigreturn failed, exit */
-        li.d    $a7, SYS_exit
+        li.d    $t0, SYS_exit
         syscall	0
 
         b       1b

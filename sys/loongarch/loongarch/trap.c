@@ -117,7 +117,7 @@ cpu_fetch_syscall_args(struct thread *td)
 	ap = &frame->tf_a[0];
 	dst_ap = &sa->args[0];
 
-	sa->code = frame->tf_a[7];
+	sa->code = frame->tf_t[0];
 	sa->original_code = sa->code;
 
 	if (__predict_false(sa->code == SYS_syscall ||
@@ -128,7 +128,7 @@ cpu_fetch_syscall_args(struct thread *td)
 	}
 
 	if (__predict_false(sa->code >= p->p_sysent->sv_size))
-		sa->callp = &p->p_sysent->sv_table[0];
+		sa->callp = &nosys_sysent;
 	else
 		sa->callp = &p->p_sysent->sv_table[sa->code];
 
