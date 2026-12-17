@@ -36,6 +36,25 @@
 #include "rtld.h"
 #include "rtld_printf.h"
 
+struct tls_data {
+	Elf_Addr	dtv_gen;
+	int		tls_index;
+	Elf_Addr	tls_offs;
+};
+
+struct tlsdesc_entry {
+	Elf_Addr (*func)(struct tlsdesc_entry *);
+	union {
+		Elf_Addr		addend;
+		Elf_Addr		offset;
+		struct tls_data		*data;
+	};
+};
+
+Elf_Addr _rtld_tlsdesc_static(struct tlsdesc_entry *);
+Elf_Addr _rtld_tlsdesc_undef(struct tlsdesc_entry *);
+Elf_Addr _rtld_tlsdesc_dynamic(struct tlsdesc_entry *);
+
 void
 init_pltgot(Obj_Entry *obj)
 {
@@ -104,11 +123,61 @@ do_copy_relocations(Obj_Entry *dstobj)
 	return (0);
 }
 
+static struct tls_data *
+reloc_tlsdesc_alloc(int tlsindex, Elf_Addr tlsoffs)
+{
+	struct tls_data *tlsdesc;
+
+	tlsdesc = xmalloc(sizeof(struct tls_data));
+	tlsdesc->dtv_gen = tls_dtv_generation;
+	tlsdesc->tls_index = tlsindex;
+	tlsdesc->tls_offs = tlsoffs;
+
+	return (tlsdesc);
+}
+
+static void
+reloc_tlsdesc(const Obj_Entry *obj, const Elf_Rela *rela,
+    struct tlsdesc_entry *where, int flags, RtldLockState *lockstate)
+{
+	const Elf_Sym *def;
+	const Obj_Entry *defobj;
+	Elf_Addr offs;
+
+	offs = 0;
+	if (ELF_R_SYM(rela->r_info) != 0) {
+		def = find_symdef(ELF_R_SYM(rela->r_info), obj, &defobj,
+		    flags, NULL, lockstate);
+		if (def == NULL)
+			rtld_die();
+		offs = def->st_value;
+		obj = defobj;
+		if (def->st_shndx == SHN_UNDEF) {
+			/* Weak undefined thread variable. */
+			where->func = _rtld_tlsdesc_undef;
+			where->addend = rela->r_addend;
+			return;
+		}
+	}
+	offs += rela->r_addend;
+
+	if (obj->tlsoffset != 0) {
+		/* Variable is in the initial static TLS block. */
+		where->func = _rtld_tlsdesc_static;
+		where->offset = obj->tlsoffset + offs - TLS_TP_OFFSET -
+		    TLS_TCB_SIZE;
+	} else {
+		/* TLS offset is unknown at load time; use dynamic resolving. */
+		where->func = _rtld_tlsdesc_dynamic;
+		where->data = reloc_tlsdesc_alloc(obj->tlsindex, offs);
+	}
+}
+
 /*
  * Process the PLT relocations.
  */
 int
-reloc_plt(Obj_Entry *obj, int flags __unused, RtldLockState *lockstate __unused)
+reloc_plt(Obj_Entry *obj, int flags, RtldLockState *lockstate)
 {
 	const Elf_Rela *relalim;
 	const Elf_Rela *rela;
@@ -123,6 +192,10 @@ reloc_plt(Obj_Entry *obj, int flags __unused, RtldLockState *lockstate __unused)
 		switch (ELF_R_TYPE(rela->r_info)) {
 		case R_LARCH_JUMP_SLOT:
 			*where += (Elf_Addr)obj->relocbase;
+			break;
+		case R_LARCH_TLS_DESC64:
+			reloc_tlsdesc(obj, rela, (struct tlsdesc_entry *)where,
+			    flags, lockstate);
 			break;
 		case R_LARCH_IRELATIVE:
 			obj->irelative = true;
@@ -177,6 +250,7 @@ reloc_jmpslots(Obj_Entry *obj, int flags, RtldLockState *lockstate)
 			reloc_jmpslot(where, target, defobj, obj,
 			    (const Elf_Rel *)rela);
 			break;
+		case R_LARCH_TLS_DESC64:
 		case R_LARCH_IRELATIVE:
 		case R_LARCH_NONE:
 			break;
@@ -432,6 +506,10 @@ reloc_non_plt(Obj_Entry *obj, Obj_Entry *obj_rtld, int flags,
 			break;
 		case R_LARCH_RELATIVE:
 			*where = (Elf_Addr)(obj->relocbase + rela->r_addend);
+			break;
+		case R_LARCH_TLS_DESC64:
+			reloc_tlsdesc(obj, rela, (struct tlsdesc_entry *)where,
+			    flags, lockstate);
 			break;
 		case R_LARCH_IRELATIVE:
 			obj->irelative_nonplt = true;
