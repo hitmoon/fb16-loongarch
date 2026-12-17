@@ -26,6 +26,11 @@ const char machine[] = "loongarch";
 SYSCTL_CONST_STRING(_hw, HW_MACHINE, machine, CTLFLAG_RD | CTLFLAG_CAPRD,
     machine, "Machine class");
 
+static char cpu_model[64];
+
+SYSCTL_STRING(_hw, HW_MODEL, model, CTLFLAG_RD | CTLFLAG_CAPRD,
+    cpu_model, sizeof(cpu_model), "Machine model");
+
 struct la_cpu_caps la_cpus[MAXCPU];
 
 bool __read_frequently lamcas_supported = false;
@@ -320,6 +325,8 @@ la_read_iocsr_str(uint32_t reg, char *dst, size_t maxlen)
 			break;
 		}
 	}
+	while (i > 0 && dst[i - 1] == ' ')
+		dst[--i] = '\0';
 }
 
 static void
@@ -476,6 +483,50 @@ la_probe_caches(struct la_cpu_caps *caps)
 	}
 }
 
+static void
+la_format_cpu_model(const struct la_cpu_caps *caps, char *buf, size_t len)
+{
+	const char *vendor, *cpuname;
+	size_t off;
+	int n;
+
+	if (len == 0)
+		return;
+
+	vendor = (caps->vendor[0] != '\0') ? caps->vendor :
+	    (caps->vendor_name != NULL &&
+	    strcmp(caps->vendor_name, "Unknown") != 0 ?
+	    caps->vendor_name : NULL);
+	cpuname = (caps->cpuname[0] != '\0') ? caps->cpuname :
+	    (caps->series_name != NULL &&
+	    strcmp(caps->series_name, "Unknown") != 0 ?
+	    caps->series_name : NULL);
+
+	if (vendor == NULL && cpuname == NULL) {
+		snprintf(buf, len, "Unknown LoongArch CPU (PRID 0x%08x)",
+		    caps->prid);
+		return;
+	}
+
+	off = 0;
+	buf[0] = '\0';
+	if (vendor != NULL) {
+		n = snprintf(buf + off, len - off, "%s", vendor);
+		if (n > 0) {
+			if ((size_t)n >= len - off)
+				off = len - 1;
+			else
+				off += (size_t)n;
+		}
+	}
+	if (cpuname != NULL && off < len - 1) {
+		snprintf(buf + off, len - off, "%s%s",
+		    off > 0 ? " " : "", cpuname);
+	} else if (cpuname == NULL && off < len - 1) {
+		snprintf(buf + off, len - off, " (PRID 0x%08x)", caps->prid);
+	}
+}
+
 void
 la_cpu_probe(u_int cpu)
 {
@@ -492,8 +543,10 @@ la_cpu_probe(u_int cpu)
 	la_probe_csr_geometry(caps);
 	la_probe_caches(caps);
 
-	if (cpu == 0)
+	if (cpu == 0) {
 		elf_hwcap = caps->hwcap;
+		la_format_cpu_model(caps, cpu_model, sizeof(cpu_model));
+	}
 }
 
 static void
@@ -535,17 +588,15 @@ la_cpu_report(u_int cpu)
 {
 	const struct la_cpu_caps *caps;
 	const struct la_cache_info *ci;
+	char model[sizeof(cpu_model)];
 	uint8_t i;
-
-	const char *vendor;
 
 	KASSERT(cpu < MAXCPU, ("%s: invalid cpu %u", __func__, cpu));
 
 	caps = &la_cpus[cpu];
-	vendor = (caps->vendor[0] != '\0') ? caps->vendor : caps->vendor_name;
-	printf("CPU %-3u: %s %s%s%s (rev %u, PA=%ub VA=%ub)\n",
-	    cpu, vendor, caps->cpuname, (caps->cpuname[0] != '\0') ? " " : "",
-        caps->series_name, caps->revision, caps->pa_bits, caps->va_bits);
+	la_format_cpu_model(caps, model, sizeof(model));
+	printf("CPU %-3u: %s (rev %u, PA=%ub VA=%ub)\n",
+	    cpu, model, caps->revision, caps->pa_bits, caps->va_bits);
 
 	if (cpu != 0 && !bootverbose)
 		return;
