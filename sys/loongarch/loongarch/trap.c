@@ -245,13 +245,9 @@ page_fault_handler(struct trapframe *frame, int usermode)
 	pcb = td->td_pcb;
 	evaddr = frame->tf_badvaddr;
 
-	if (td->td_critnest != 0 || td->td_intr_nesting_level != 0 ||
-	    WITNESS_CHECK(WARN_SLEEPOK | WARN_GIANTOK, NULL,
-	    "Kernel page fault") != 0)
-		goto fatal;
-
 	if (usermode) {
-		if (!VIRT_IS_VALID(evaddr)) {
+		if (!VIRT_IS_VALID(evaddr) ||
+		    evaddr >= VM_MIN_KERNEL_ADDRESS) {
 			call_trapsignal(td, SIGSEGV, SEGV_MAPERR,
 			    (void *)evaddr, EXC_CODE(frame->tf_estat));
 			goto done;
@@ -263,7 +259,8 @@ page_fault_handler(struct trapframe *frame, int usermode)
 			if (map == NULL)
 				goto fatal;
 		} else {
-			if (pcb->pcb_onfault == 0)
+			if (td->td_intr_nesting_level != 0 ||
+			    pcb->pcb_onfault == 0)
 				goto fatal;
 			map = &p->p_vmspace->vm_map;
 		}
@@ -284,13 +281,20 @@ page_fault_handler(struct trapframe *frame, int usermode)
 	if (VIRT_IS_VALID(va) && pmap_fault(map->pmap, va, ftype))
 		goto done;
 
+	if ((td->td_pflags & TDP_NOFAULTING) == 0 &&
+	    (td->td_critnest != 0 || td->td_intr_nesting_level != 0 ||
+	    WITNESS_CHECK(WARN_SLEEPOK | WARN_GIANTOK, NULL,
+	    "Kernel page fault") != 0))
+		goto fatal;
+
 	error = vm_fault_trap(map, va, ftype, VM_FAULT_NORMAL, &sig, &ucode);
 	if (error != KERN_SUCCESS) {
 		if (usermode) {
 			call_trapsignal(td, sig, ucode, (void *)evaddr,
 				EXC_CODE(frame->tf_estat));
 		} else {
-			if (pcb->pcb_onfault != 0) {
+			if (td->td_intr_nesting_level == 0 &&
+			    pcb->pcb_onfault != 0) {
 				frame->tf_a[0] = error;
 				frame->tf_era = pcb->pcb_onfault;
 				return;
