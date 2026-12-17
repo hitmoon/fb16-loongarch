@@ -51,9 +51,11 @@
 #include <vm/vm_extern.h>
 
 #include <machine/atomic.h>
+#include <machine/elf.h>
 #include <machine/fpe.h>
 #include <machine/frame.h>
 #include <machine/loongarchreg.h>
+#include <machine/md_var.h>
 #include <machine/pcb.h>
 #include <machine/pcpu.h>
 #include <machine/pte.h>
@@ -75,6 +77,7 @@
 #endif
 
 #define EXC_CODE(estat) ((estat & LA_CSR_ESTAT_ECODE_MASK) >> LA_CSR_ESTAT_ECODE_SHIFT)
+#define EXC_SUBCODE(estat) (((estat) & LA_CSR_ESTAT_ESUBCODE_MASK) >> LA_CSR_ESTAT_ESUBCODE_SHIFT)
 
 int (*dtrace_invop_jump_addr)(struct trapframe *);
 
@@ -403,9 +406,19 @@ do_trap_supervisor(struct trapframe *frame)
 		dump_regs(frame);
 		panic("FPU disabled in kernel at 0x%016lx\n", frame->tf_era);
 		break;
+	case ECODE_SXD:
+		dump_regs(frame);
+		panic("LSX disabled in kernel at 0x%016lx\n", frame->tf_era);
+		break;
+	case ECODE_ASXD:
+		dump_regs(frame);
+		panic("LASX disabled in kernel at 0x%016lx\n", frame->tf_era);
+		break;
 	case ECODE_FPE:
 		dump_regs(frame);
-		panic("FPU exception in kernel at 0x%016lx\n", frame->tf_era);
+		panic("%s exception in kernel at 0x%016lx\n",
+		    EXC_SUBCODE(frame->tf_estat) == ESUBCODE_VFPE ?
+		    "Vector FPU" : "FPU", frame->tf_era);
 		break;
 	default:
 		dump_regs(frame);
@@ -518,6 +531,12 @@ do_trap_user(struct trapframe *frame)
 		 * FPU Disabled trap.  Initialize PCB FP state on first use and
 		 * load EUEN + registers onto the CPU.
 		 */
+		if ((elf_hwcap & LA_HWCAP_FPU) == 0) {
+			call_trapsignal(td, SIGILL, ILL_ILLOPC,
+			    (void *)frame->tf_era, exception);
+			userret(td, frame);
+			break;
+		}
 		critical_enter();
 		if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
 			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
@@ -534,20 +553,29 @@ do_trap_user(struct trapframe *frame)
 		 * registers into pcb_vregs[][0], zero the upper lanes, enable
 		 * LSX, and load onto the CPU.
 		 */
-		critical_enter();
-		if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-			fpe_state_save(td);
-			for (int i = 0; i < 32; i++) {
-				pcb->pcb_vregs[i][1] = 0;
-				pcb->pcb_vregs[i][2] = 0;
-				pcb->pcb_vregs[i][3] = 0;
-			}
-		} else {
-			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
-			pcb->pcb_fcsr0 = 0;
-			pcb->pcb_fcc = 0;
+		if ((elf_hwcap & LA_HWCAP_LSX) == 0) {
+			call_trapsignal(td, SIGILL, ILL_ILLOPC,
+			    (void *)frame->tf_era, exception);
+			userret(td, frame);
+			break;
 		}
-		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
+		critical_enter();
+		if ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) == 0) {
+			if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+				fpe_state_save(td);
+				for (int i = 0; i < 32; i++) {
+					pcb->pcb_vregs[i][1] = 0;
+					pcb->pcb_vregs[i][2] = 0;
+					pcb->pcb_vregs[i][3] = 0;
+				}
+			} else {
+				memset(pcb->pcb_vregs, 0,
+				    sizeof(pcb->pcb_vregs));
+				pcb->pcb_fcsr0 = 0;
+				pcb->pcb_fcc = 0;
+			}
+			pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED;
+		}
 		fpe_state_load(td);
 		critical_exit();
 		break;
@@ -557,27 +585,36 @@ do_trap_user(struct trapframe *frame)
 		 * 128-bit LSX lanes, zero newly enabled upper bits, enable
 		 * LASX, and load onto the CPU.
 		 */
-		critical_enter();
-		if ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0) {
-			fpe_state_save(td);
-			for (int i = 0; i < 32; i++) {
-				pcb->pcb_vregs[i][2] = 0;
-				pcb->pcb_vregs[i][3] = 0;
-			}
-		} else if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
-			fpe_state_save(td);
-			for (int i = 0; i < 32; i++) {
-				pcb->pcb_vregs[i][1] = 0;
-				pcb->pcb_vregs[i][2] = 0;
-				pcb->pcb_vregs[i][3] = 0;
-			}
-		} else {
-			memset(pcb->pcb_vregs, 0, sizeof(pcb->pcb_vregs));
-			pcb->pcb_fcsr0 = 0;
-			pcb->pcb_fcc = 0;
+		if ((elf_hwcap & LA_HWCAP_LASX) == 0) {
+			call_trapsignal(td, SIGILL, ILL_ILLOPC,
+			    (void *)frame->tf_era, exception);
+			userret(td, frame);
+			break;
 		}
-		pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |
-		    PCB_FP_LASX_STARTED;
+		critical_enter();
+		if ((pcb->pcb_fpflags & PCB_FP_LASX_STARTED) == 0) {
+			if ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0) {
+				fpe_state_save(td);
+				for (int i = 0; i < 32; i++) {
+					pcb->pcb_vregs[i][2] = 0;
+					pcb->pcb_vregs[i][3] = 0;
+				}
+			} else if ((pcb->pcb_fpflags & PCB_FP_STARTED) != 0) {
+				fpe_state_save(td);
+				for (int i = 0; i < 32; i++) {
+					pcb->pcb_vregs[i][1] = 0;
+					pcb->pcb_vregs[i][2] = 0;
+					pcb->pcb_vregs[i][3] = 0;
+				}
+			} else {
+				memset(pcb->pcb_vregs, 0,
+				    sizeof(pcb->pcb_vregs));
+				pcb->pcb_fcsr0 = 0;
+				pcb->pcb_fcc = 0;
+			}
+			pcb->pcb_fpflags |= PCB_FP_STARTED |
+			    PCB_FP_LSX_STARTED | PCB_FP_LASX_STARTED;
+		}
 		fpe_state_load(td);
 		critical_exit();
 		break;
@@ -590,6 +627,7 @@ do_trap_user(struct trapframe *frame)
 	case ECODE_FPE: {
 		uint64_t fcsr;
 		uint64_t cause_mask;
+		uint64_t active;
 		int code;
 
 		critical_enter();
@@ -598,16 +636,22 @@ do_trap_user(struct trapframe *frame)
 		else
 			fcsr = pcb->pcb_fcsr0;
 
-		/* Decode the FCSR0 Cause bits into si_code. */
-		if (fcsr & LA_FPU_CSR_INV_X)
+		cause_mask = (fcsr & LA_FPU_CSR_ALL_E) <<
+		    (ffsll(LA_FPU_CSR_ALL_X) - ffsll(LA_FPU_CSR_ALL_E));
+		active = fcsr & cause_mask & LA_FPU_CSR_ALL_X;
+		if (active == 0)
+			active = fcsr & LA_FPU_CSR_ALL_X;
+
+		/* Decode the enabled FCSR0 Cause bits into si_code. */
+		if (active & LA_FPU_CSR_INV_X)
 			code = FPE_FLTINV;
-		else if (fcsr & LA_FPU_CSR_DIV_X)
+		else if (active & LA_FPU_CSR_DIV_X)
 			code = FPE_FLTDIV;
-		else if (fcsr & LA_FPU_CSR_OVF_X)
+		else if (active & LA_FPU_CSR_OVF_X)
 			code = FPE_FLTOVF;
-		else if (fcsr & LA_FPU_CSR_UDF_X)
+		else if (active & LA_FPU_CSR_UDF_X)
 			code = FPE_FLTUND;
-		else if (fcsr & LA_FPU_CSR_INE_X)
+		else if (active & LA_FPU_CSR_INE_X)
 			code = FPE_FLTRES;
 		else
 			code = FPE_FLTINV;
@@ -616,8 +660,6 @@ do_trap_user(struct trapframe *frame)
 		 * Clear the enabled Cause bits in FCSR0 so the faulting
 		 * instruction does not re-trap FPE on ertn.
 		 */
-		cause_mask = (fcsr & LA_FPU_CSR_ALL_E) <<
-		    (ffsll(LA_FPU_CSR_ALL_X) - ffsll(LA_FPU_CSR_ALL_E));
 		fcsr &= ~(cause_mask & LA_FPU_CSR_ALL_X);
 		pcb->pcb_fcsr0 = fcsr;
 		if ((la_csr_read64(LA_CSR_EUEN) & LA_CSR_EUEN_FPE) != 0)

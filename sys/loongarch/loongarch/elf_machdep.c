@@ -1075,6 +1075,9 @@ loongarch_get_lsxregset(struct regset *rs, struct thread *td, void *buf,
 	struct lsxreg *lr;
 	int i;
 
+	if ((elf_hwcap & LA_HWCAP_LSX) == 0)
+		return (false);
+
 	*sizep = sizeof(struct lsxreg);
 	if (buf == NULL)
 		return ((pcb->pcb_fpflags & PCB_FP_LSX_STARTED) != 0);
@@ -1100,7 +1103,15 @@ loongarch_set_lsxregset(struct regset *rs, struct thread *td, void *buf,
 	struct lsxreg *lr = buf;
 	int i;
 
+	if ((elf_hwcap & LA_HWCAP_LSX) == 0)
+		return (false);
+
 	critical_enter();
+	if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
+		pcb->pcb_fcsr0 = 0;
+		pcb->pcb_fcc = 0;
+	} else if (td == curthread)
+		fpe_state_save(td);
 	for (i = 0; i < 32; i++) {
 		memcpy(&pcb->pcb_vregs[i][0], &lr->xr_regs[i * 2], 16);
 		pcb->pcb_vregs[i][2] = 0;
@@ -1129,6 +1140,9 @@ loongarch_get_lasxregset(struct regset *rs, struct thread *td, void *buf,
 	struct lasxreg *lr;
 	int i;
 
+	if ((elf_hwcap & LA_HWCAP_LASX) == 0)
+		return (false);
+
 	*sizep = sizeof(struct lasxreg);
 	if (buf == NULL)
 		return ((pcb->pcb_fpflags & PCB_FP_LASX_STARTED) != 0);
@@ -1154,7 +1168,15 @@ loongarch_set_lasxregset(struct regset *rs, struct thread *td, void *buf,
 	struct lasxreg *lr = buf;
 	int i;
 
+	if ((elf_hwcap & LA_HWCAP_LASX) == 0)
+		return (false);
+
 	critical_enter();
+	if ((pcb->pcb_fpflags & PCB_FP_STARTED) == 0) {
+		pcb->pcb_fcsr0 = 0;
+		pcb->pcb_fcc = 0;
+	} else if (td == curthread)
+		fpe_state_save(td);
 	for (i = 0; i < 32; i++)
 		memcpy(&pcb->pcb_vregs[i][0], &lr->xr_regs[i * 4], 32);
 	pcb->pcb_fpflags |= PCB_FP_STARTED | PCB_FP_LSX_STARTED |

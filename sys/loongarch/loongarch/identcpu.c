@@ -17,6 +17,7 @@
 #include <machine/cpu.h>
 #include <machine/cpufunc.h>
 #include <machine/elf.h>
+#include <machine/fpe.h>
 #include <machine/loongarchreg.h>
 #include <machine/md_var.h>
 
@@ -33,6 +34,18 @@ SYSCTL_BOOL(_machdep, OID_AUTO, allow_lamcas, CTLFLAG_RDTUN,
     &la_allow_lamcas, 0, "Allow use of LAMCAS atomic instructions");
 SYSCTL_BOOL(_machdep, OID_AUTO, lamcas_supported, CTLFLAG_RD,
     &lamcas_supported, 0, "Whether LAMCAS atomic instructions are enabled");
+static bool la_allow_lsx = true;
+SYSCTL_BOOL(_machdep, OID_AUTO, allow_lsx, CTLFLAG_RDTUN,
+    &la_allow_lsx, 0, "Allow use of LSX (128-bit SIMD) instructions");
+static bool la_allow_lasx = true;
+SYSCTL_BOOL(_machdep, OID_AUTO, allow_lasx, CTLFLAG_RDTUN,
+    &la_allow_lasx, 0, "Allow use of LASX (256-bit SIMD) instructions");
+
+uint64_t __read_frequently la_euen_mask = 0;
+void (* __read_frequently la_lsx_save_fn)(void) = NULL;
+void (* __read_frequently la_lsx_load_fn)(void) = NULL;
+void (* __read_frequently la_lasx_save_fn)(void) = NULL;
+void (* __read_frequently la_lasx_load_fn)(void) = NULL;
 
 struct la_feat_name {
 	uint64_t	bit;
@@ -582,10 +595,12 @@ static void
 la_cpu_finalize(void *dummy __unused)
 {
 	u_long common_hwcap;
+	uint64_t euen_mask;
 	u_int cpu;
 	bool lamcas, first;
 
 	common_hwcap = 0;
+	euen_mask = 0;
 	first = true;
 	lamcas = la_allow_lamcas;
 
@@ -600,8 +615,27 @@ la_cpu_finalize(void *dummy __unused)
 			lamcas = false;
 	}
 
+	if (!la_allow_lsx)
+		common_hwcap &= ~(LA_HWCAP_LSX | LA_HWCAP_LASX);
+	else if (!la_allow_lasx)
+		common_hwcap &= ~LA_HWCAP_LASX;
+
 	if (!first)
 		elf_hwcap = common_hwcap;
+
+	if ((elf_hwcap & LA_HWCAP_FPU) != 0)
+		euen_mask |= LA_CSR_EUEN_FPE;
+	if ((elf_hwcap & LA_HWCAP_LSX) != 0) {
+		la_lsx_save_fn = la_lsx_save_pcb;
+		la_lsx_load_fn = la_lsx_load_pcb;
+		euen_mask |= LA_CSR_EUEN_SXE;
+	}
+	if ((elf_hwcap & LA_HWCAP_LASX) != 0) {
+		la_lasx_save_fn = la_lasx_save_pcb;
+		la_lasx_load_fn = la_lasx_load_pcb;
+		euen_mask |= LA_CSR_EUEN_ASXE;
+	}
+	la_euen_mask = euen_mask;
 
 	if (lamcas) {
 		lamcas_supported = true;

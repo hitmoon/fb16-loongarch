@@ -57,6 +57,7 @@ loongarch/loongarch/loongarch_syscon.c	optional	syscon loongarch_syscon fdt
 loongarch/loongarch/sdt_machdep.c	optional	kdtrace_hooks
 loongarch/loongarch/stack_machdep.c	optional	ddb | stack
 loongarch/loongarch/support.S		standard
+loongarch/loongarch/simd_ctx.S		standard compile-with "${CC:N${CCACHE_BIN}} -c ${ASM_CFLAGS:N-mno-lsx:N-mno-lasx} -mlsx -mlasx ${WERROR} ${.IMPSRC}"
 loongarch/loongarch/swtch.S		standard
 loongarch/loongarch/sys_machdep.c	standard
 loongarch/loongarch/trap.c		standard

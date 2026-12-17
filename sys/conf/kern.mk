@@ -155,6 +155,16 @@ CFLAGS+=	-mno-relax
 .endif
 
 #
+# For LoongArch we keep hardware floating-point (lp64d) but disable implicit
+# LSX/LASX SIMD code generation in the kernel.  Explicit vector context-switch
+# or runtime-dispatched assembly remains allowed by the assembler.
+#
+.if ${MACHINE_CPUARCH} == "loongarch"
+CFLAGS+=	-mno-lsx -mno-lasx
+INLINE_LIMIT?=	8000
+.endif
+
+#
 # For AMD64, we explicitly prohibit the use of FPU, SSE and other SIMD
 # operations inside the kernel itself.  These operations are exclusively
 # reserved for user applications.
