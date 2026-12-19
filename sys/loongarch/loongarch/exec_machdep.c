@@ -358,7 +358,10 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 
 	tf->r0 = mcp->mc_gpregs.r0;
 	tf->tf_ra = mcp->mc_gpregs.ra;
-	tf->tf_tp = mcp->mc_gpregs.tp;
+	/*
+	 * Do not restore tf_tp: tp holds the current thread's TLS base
+	 * pointer and must not be overwritten by setcontext/swapcontext.
+	 */
 	tf->tf_sp = mcp->mc_gpregs.sp;
 	memcpy(tf->tf_a, mcp->mc_gpregs.gp_a, sizeof(tf->tf_a));
 	memcpy(tf->tf_t, mcp->mc_gpregs.gp_t, sizeof(tf->tf_t));
