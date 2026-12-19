@@ -38,8 +38,16 @@ round(double x)
 	uint32_t hx;
 
 	GET_HIGH_WORD(hx, x);
-	if ((hx & 0x7fffffff) == 0x7ff00000)
-		return (x + x);
+	/*
+	 * Values with |x| >= 2^52 are already exact integers.  Returning early
+	 * also avoids spurious FE_INEXACT when compilers without FENV_ACCESS
+	 * if-convert the conditional t += 1 below.
+	 */
+	if ((hx & 0x7fffffff) >= 0x43300000) {
+		if ((hx & 0x7fffffff) >= 0x7ff00000)
+			return (x + x);
+		return (x);
+	}
 
 	if (!(hx & 0x80000000)) {
 		t = floor(x);
