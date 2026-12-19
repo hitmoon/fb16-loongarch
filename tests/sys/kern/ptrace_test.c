@@ -60,7 +60,7 @@
  * Architectures with a user-visible breakpoint().
  */
 #if defined(__aarch64__) || defined(__amd64__) || defined(__arm__) ||	\
-    defined(__i386__) || defined(__riscv)
+    defined(__i386__) || defined(__loongarch__) || defined(__riscv)
 #define	HAVE_BREAKPOINT
 #endif
 
@@ -74,6 +74,8 @@
 #define	SKIP_BREAK(reg)
 #elif defined(__arm__)
 #define	SKIP_BREAK(reg)	((reg)->r_pc += 4)
+#elif defined(__loongarch__)
+#define	SKIP_BREAK(reg)	((reg)->era += 4)
 #elif defined(__riscv)
 #define	SKIP_BREAK(reg)	((reg)->sepc += 4)
 #endif
