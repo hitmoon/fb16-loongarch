@@ -1,0 +1,67 @@
+#
+# 3A6000-TEST -- Debug and full-coverage kyua test kernel configuration
+#                for Loongson 3A6000.
+#
+# Enables standard -CURRENT debugging checks (INVARIANTS, WITNESS, DEADLKRES,
+# DDB/GDB, BUF_TRACKING via std.debug) and compiles in the filesystems,
+# networking, firewall, MAC, and pseudo-device subsystems required by the
+# FreeBSD kyua test suite without manual kldload.
+#
+
+include		"3A6000"
+include		"std.debug"
+
+ident		LOONG3A6000-TEST
+
+# Keep console output clean and focus runtime overhead on INVARIANTS/WITNESS.
+nooptions	BOOTVERBOSE
+nooptions	KTR
+nooptions	USB_DEBUG
+nooptions	HID_DEBUG
+
+# Routing / multi-FIB tests (tests/sys/netinet/fibs*)
+options 	FIB_ALGO		# Modular FIB lookups
+options 	ROUTETABLES=2		# Enable multiple FIBs by default
+
+# Filesystems, IPC, and binary format tests
+options 	FUSEFS			# fusefs tests
+options 	P1003_1B_MQUEUE		# POSIX message queue (mqueuefs) tests
+options 	TARFS			# tarfs tests
+options 	GZIO			# gzip compression support
+options 	IMGACT_BINMISC		# imgact_binmisc tests
+
+# Packet filters & firewalls (all default to allow/disabled so SSH stays up)
+device		pf			# pf(4) packet filter
+device		pflog			# pf(4) logging interface
+device		pfsync			# pf(4) state sync interface
+device		pflow			# pf(4) NetFlow/IPFIX export
+options 	IPFIREWALL		# ipfw(4) firewall
+options 	IPFIREWALL_DEFAULT_TO_ACCEPT # Do not block traffic by default
+options 	LIBALIAS		# Required by IPFIREWALL_NAT
+options 	IPFIREWALL_NAT		# ipfw(4) in-kernel NAT
+options 	IPDIVERT		# ipdivert(4) divert sockets
+options 	IPFILTER		# ipf(4) packet filter
+
+# Networking, crypto, and virtual interface tests
+options 	IPSEC			# IPsec tests (GENERIC has device crypto)
+device		enc			# IPsec enc(4) interface
+options 	SCTP			# SCTP tests
+device		epair			# Virtual Ethernet pair (VNET tests)
+device		carp			# CARP tests
+device		gre			# GRE tunnel tests
+device		wg			# WireGuard (if_wg) tests
+device		lagg			# Link aggregation tests
+device		geneve			# GENEVE tunnel tests
+
+# MAC framework modules
+options 	MAC_DO			# mac_do(4) tests
+options 	MAC_BSDEXTENDED		# mac_bsdextended(4) tests
+
+# Audio subsystem (usr.sbin/mixer tests)
+device		sound			# Generic sound driver
+device		snd_dummy		# Dummy audio device
+
+# Kernel coverage (sys/kern/kcov tests).  Left disabled by default because
+# options COVERAGE instruments every kernel function edge with sanitize-cov.
+# options 	COVERAGE
+# options 	KCOV
