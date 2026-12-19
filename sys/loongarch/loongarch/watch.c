@@ -300,12 +300,6 @@ la_watch_handler(struct thread *td, struct trapframe *frame)
 	if (!fired)
 		return;
 
-	printf("WATCHPOINT HIT: pid=%d (%s) addr=%#lx badvaddr=%#lx era=%#lx "
-	    "MWPS=%#lx FWPS=%#lx\n", td->td_proc->p_pid, td->td_proc->p_comm,
-	    (unsigned long)(uintptr_t)addr, (unsigned long)frame->tf_badvaddr,
-	    (unsigned long)frame->tf_era, (unsigned long)mwps,
-	    (unsigned long)fwps);
-
 	ksiginfo_init_trap(&ksi);
 	ksi.ksi_signo = SIGTRAP;
 	ksi.ksi_code = TRAP_TRACE;
