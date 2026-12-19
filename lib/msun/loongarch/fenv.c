@@ -52,9 +52,59 @@ int
 }
 
 int
-(feraiseexcept)(int excepts)
+feraiseexcept(int excepts)
 {
-	return (__feraiseexcept_int(excepts));
+	fexcept_t fcsr, enabled, trapping;
+
+	excepts &= FE_ALL_EXCEPT;
+	if (excepts == 0)
+		return (0);
+
+	__rfs(fcsr);
+	enabled = (fcsr & _ENABLE_MASK) << _ENABLE_SHIFT;
+	trapping = excepts & enabled;
+
+	/*
+	 * Set masked exception flags directly in FCSR0 so raising
+	 * FE_OVERFLOW or FE_UNDERFLOW while masked does not spuriously
+	 * set FE_INEXACT.
+	 */
+	if ((excepts & ~trapping) != 0) {
+		fcsr |= (excepts & ~trapping);
+		__wfs(fcsr);
+	}
+
+	if (trapping == 0)
+		return (0);
+
+	/*
+	 * On LoongArch, writing FCSR0 Flag/Cause bits via movgr2fcsr does
+	 * not trigger an FPE trap.  Execute real IEEE-754 FP operations
+	 * for enabled exceptions, raising overflow/underflow before
+	 * inexact per C99 7.6.2.3.
+	 */
+	if ((trapping & FE_INVALID) != 0) {
+		double zero = 0.0;
+		__asm __volatile("fdiv.d %0, %0, %0" : "+f"(zero));
+	}
+	if ((trapping & FE_DIVBYZERO) != 0) {
+		double one = 1.0, zero = 0.0;
+		__asm __volatile("fdiv.d %0, %0, %1" : "+f"(one) : "f"(zero));
+	}
+	if ((trapping & FE_OVERFLOW) != 0) {
+		double big = 0x1.fffffffffffffp+1023;
+		__asm __volatile("fmul.d %0, %0, %0" : "+f"(big));
+	}
+	if ((trapping & FE_UNDERFLOW) != 0) {
+		double tiny = 0x1.0p-1022;
+		__asm __volatile("fmul.d %0, %0, %0" : "+f"(tiny));
+	}
+	if ((trapping & FE_INEXACT) != 0) {
+		double one = 1.0, three = 3.0;
+		__asm __volatile("fdiv.d %0, %0, %1" : "+f"(one) : "f"(three));
+	}
+
+	return (0);
 }
 
 int
