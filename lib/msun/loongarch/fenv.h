@@ -121,7 +121,6 @@ int feupdateenv(const fenv_t *);
 #define	feclearexcept(a)	__feclearexcept_int(a)
 #define	fegetexceptflag(e, a)	__fegetexceptflag_int(e, a)
 #define	fesetexceptflag(e, a)	__fesetexceptflag_int(e, a)
-#define	feraiseexcept(a)	__feraiseexcept_int(a)
 #define	fetestexcept(a)		__fetestexcept_int(a)
 #define	fegetround()		__fegetround_int()
 #define	fesetround(a)		__fesetround_int(a)
@@ -167,29 +166,6 @@ __fesetexceptflag_int(const fexcept_t *__flagp, int __excepts)
 	__fcsr &= ~__excepts;
 	__fcsr |= *__flagp & __excepts;
 	__wfs(__fcsr);
-
-	return (0);
-}
-
-__fenv_static inline int
-__feraiseexcept_int(int __excepts)
-{
-	fexcept_t __fcsr;
-
-	__excepts &= FE_ALL_EXCEPT;
-	__rfs(__fcsr);
-	__fcsr |= __excepts | (__excepts << _CAUSE_SHIFT);
-	__wfs(__fcsr);
-	/*
-	 * Execute a trivial FP instruction so the hardware evaluates Cause vs
-	 * Enable and traps if any enabled Cause bit is set.  movgr2fcsr alone
-	 * does not trigger FPE — only FP instructions do.  $f0 is caller-saved
-	 * residue, so zero it first: 0.0+0.0=0.0 is exact and sets no new
-	 * Cause bits, so it won't spuriously trap for, or pollute the flags
-	 * of, other exceptions.
-	 */
-	__asm __volatile("movgr2fr.d $f0, $zero\n\tfadd.d $f0,$f0,$f0"
-	    : : : "$f0");
 
 	return (0);
 }
