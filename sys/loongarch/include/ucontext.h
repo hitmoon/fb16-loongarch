@@ -75,6 +75,7 @@ struct __mcontext {
 	int		mc_flags;
 #define	_MC_FP_VALID 0x1 /* Set when mc_fpregs has valid data */
 #define	_MC_FP_SIMD 0x2 /* Set when mc_simd has valid SIMD data */
+#define	_MC_SINGLE_STEP 0x4 /* Single-step active across signal */
 	int		mc_pad;
 	__uint64_t	mc_spare[8];	/* Space for expansion */
 	struct loongarch_simd_ctx mc_simd; /* SIMD vector state */
