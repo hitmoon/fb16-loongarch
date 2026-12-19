@@ -119,13 +119,19 @@ test_modf(int testindex)
 
 	for (i = 0; i < sizeof(rmodes) / sizeof(rmodes[0]); i++) {
 		ATF_REQUIRE_EQ(0, fesetround(rmodes[i]));
-		ATF_REQUIRE_EQ(0, feclearexcept(ALL_STD_EXCEPT));
 
 		in = tests[testindex].in;
 		ipart_expected = tests[testindex].out[1];
 		out = copysignf(
 		    isinf(ipart_expected) ? 0.0 : in - ipart_expected, in);
 		ipartl = ipart = ipartf = 42.0;
+
+		/*
+		 * Clear exceptions after computing the expected value because
+		 * compilers without FENV_ACCESS may speculatively evaluate
+		 * in - ipart_expected (inf - inf) before selecting 0.0.
+		 */
+		ATF_REQUIRE_EQ(0, feclearexcept(ALL_STD_EXCEPT));
 
 		CHECK_FPEQUAL(out, modff(in, &ipartf));
 		CHECK_FPEQUAL(ipart_expected, ipartf);
