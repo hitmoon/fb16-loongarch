@@ -319,6 +319,10 @@ get_mcontext(struct thread *td, mcontext_t *mcp, int clear_ret)
 
 	mcp->mc_gpregs.gp_era = tf->tf_era;
 	mcp->mc_gpregs.gp_prmd = tf->tf_prmd;
+	if (td->td_md.md_ss_active != 0)
+		mcp->mc_flags |= _MC_SINGLE_STEP;
+	else
+		mcp->mc_flags &= ~_MC_SINGLE_STEP;
 	get_fpcontext(td, mcp);
 
 	return (0);
@@ -372,6 +376,25 @@ set_mcontext(struct thread *td, mcontext_t *mcp)
 	tf->tf_era = mcp->mc_gpregs.gp_era;
 	tf->tf_prmd = mcp->mc_gpregs.gp_prmd;
 	set_fpcontext(td, mcp);
+
+	if ((mcp->mc_flags & _MC_SINGLE_STEP) != 0) {
+		register_t intr;
+
+		intr = intr_disable();
+		td->td_md.md_ss_addr = tf->tf_era;
+		td->td_md.md_ss_active = 1;
+		if (td == curthread)
+			la_watch_load(td);
+		intr_restore(intr);
+	} else if (td->td_md.md_ss_active != 0) {
+		register_t intr;
+
+		intr = intr_disable();
+		td->td_md.md_ss_active = 0;
+		if (td == curthread)
+			la_watch_load(td);
+		intr_restore(intr);
+	}
 
 	return (0);
 }
