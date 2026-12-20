@@ -140,6 +140,10 @@ eioic_init_router(int vec_count)
 	 * rising edge), so a held source sets the ISR once.  MSI is
 	 * unaffected (each MSI write is a discrete rising edge).
 	 */
+	/* Clear any stale pending vectors inherited across a warm reboot. */
+	for (i = 0; i < vec_count / 64; i++)
+		la_iocsr_write64(~0ULL, LA_IOCSR_EXTIOI_ISR_BASE + (i << 3));
+
 	for (i = 0; i < ngroups; i++) {
 		la_iocsr_write32(0xffffffff,
 		    LA_IOCSR_EXTIOI_EN_BASE + i * 4);

@@ -130,6 +130,20 @@ cpuic_attach(device_t dev)
 	ecfg &= ~LA_CSR_ECFG_LIE_MASK;
 	la_csr_write32(ecfg, LA_CSR_ECFG);
 
+	/*
+	 * Clear any stale IOCSR IPI state and force the CPU IPI interrupt
+	 * line low across warm reboots.  Keep EN non-zero while writing
+	 * CLEAR so QEMU's loongarch_ipi lowers the IRQ line even when
+	 * reset zeroed status/en without deasserting it, then mask EN until
+	 * release_aps() registers the IPI handler.
+	 */
+	if (la_cpu_has_feature(0, LA_FEAT_IO_CSRIPI)) {
+		la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
+		la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_CLEAR);
+		la_iocsr_write32(0, LA_IOCSR_IPI_EN);
+		wbflush();
+	}
+
 	name = device_get_nameunit(dev);
 	/*
 	 * FDT devices carry an OFW node (use its xref); a directly-instantiated
@@ -286,7 +300,7 @@ cpuic_intr(void *arg)
 	struct trapframe *frame;
 	struct thread *td;
 	struct cpuic_softc *sc;
-	uint32_t estatus, is;
+	uint32_t ecfg, estatus, is;
 	int bit;
 	struct cpuic_irqsrc *src;
 #ifdef SMP
@@ -297,8 +311,13 @@ cpuic_intr(void *arg)
 	td = curthread;
 	frame = td->td_intr_frame;
 
+	/*
+	 * ESTAT.IS reports raw pending lines regardless of ECFG.LIE, so mask
+	 * with ECFG to avoid treating masked-but-pending lines as stray IRQs.
+	 */
+	ecfg = la_csr_read32(LA_CSR_ECFG);
 	estatus = la_csr_read32(LA_CSR_ESTAT);
-	is = estatus & LA_CSR_ESTAT_IS_MASK;
+	is = estatus & ecfg & LA_CSR_ESTAT_IS_MASK;
 
 #ifdef SMP
 	if ((is & (1U << IRQ_IPI)) != 0) {

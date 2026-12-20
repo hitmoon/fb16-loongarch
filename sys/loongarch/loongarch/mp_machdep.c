@@ -164,11 +164,17 @@ release_aps(void *dummy __unused)
 	if (mp_ncpus == 1)
 		return;
 
+	/*
+	 * Enable IOCSR IPI delivery and clear any stale pending state before
+	 * unmasking IRQ_IPI in ECFG.  Clearing with EN non-zero ensures the
+	 * IPI controller deasserts any stale CPU IRQ line on warm reboot.
+	 */
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_CLEAR);
+	wbflush();
+
 	/* Setup the IPI handler */
 	cpuic_setup_ipi(ipi_handler);
-
-	/* Enable all IPI vectors in the IOCSR IPI controller. */
-	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
 
 	atomic_store_rel_int(&aps_ready, 1);
 
@@ -222,20 +228,20 @@ init_secondary(uint32_t cpuid)
 	while (!atomic_load_int(&aps_ready))
 		cpu_spinwait();
 
-	/* Clear the IPI. */
-	ipi_read_clear(cpuid);
+	/*
+	 * Enable IOCSR IPI delivery and clear any stale pending state with
+	 * EN non-zero so the IPI controller deasserts any stale CPU IRQ line
+	 * inherited across a warm reboot.  ECFG unmasking of IRQ_IPI is done
+	 * by cpuic_init_secondary() below.
+	 */
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
+	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_CLEAR);
+	wbflush();
 
 	/* Initialize curthread */
 	KASSERT(PCPU_GET(idlethread) != NULL, ("no idle thread"));
 	pcpup->pc_curthread = pcpup->pc_idlethread;
 	sched_init_ap();
-
-	/*
-	 * Enable IOCSR IPI delivery; ECFG unmasking of the IRQ_IPI line is
-	 * done by cpuic_init_secondary() below (it enables any IRQ with a
-	 * registered handler, and cpuic_setup_ipi registered the filter).
-	 */
-	la_iocsr_write32(0xffffffff, LA_IOCSR_IPI_EN);
 
 	/* Initialize per-CPU EIOINTC routing */
 	eiointc_init_cpu();
