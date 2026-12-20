@@ -2058,24 +2058,28 @@ SignalContext::WriteFlag SignalContext::GetWriteFlag() const {
     return Unknown;
   return esr & ESR_ELx_WNR ? Write : Read;
 #  elif defined(__loongarch__)
+#    if SANITIZER_FREEBSD
+  return SignalContext::Unknown;
+#    else
   // In the musl environment, the Linux kernel uapi sigcontext.h is not
   // included in signal.h. To avoid missing the SC_ADDRERR_{RD,WR} macros,
   // copy them here. The LoongArch Linux kernel uapi is already stable,
   // so there's no need to worry about the value changing.
-#    ifndef SC_ADDRERR_RD
+#      ifndef SC_ADDRERR_RD
   // Address error was due to memory load
-#      define SC_ADDRERR_RD (1 << 30)
-#    endif
-#    ifndef SC_ADDRERR_WR
+#        define SC_ADDRERR_RD (1 << 30)
+#      endif
+#      ifndef SC_ADDRERR_WR
   // Address error was due to memory store
-#      define SC_ADDRERR_WR (1 << 31)
-#    endif
+#        define SC_ADDRERR_WR (1 << 31)
+#      endif
   u32 flags = ucontext->uc_mcontext.__flags;
   if (flags & SC_ADDRERR_RD)
     return SignalContext::Read;
   if (flags & SC_ADDRERR_WR)
     return SignalContext::Write;
   return SignalContext::Unknown;
+#    endif
 #  elif defined(__sparc__)
   // Decode the instruction to determine the access type.
   // From OpenSolaris $SRC/uts/sun4/os/trap.c (get_accesstype).
@@ -2724,9 +2728,15 @@ static void GetPcSpBp(void *context, uptr *pc, uptr *sp, uptr *bp) {
   *sp = ucontext->uc_mcontext.r29;
 #  elif defined(__loongarch__)
   ucontext_t *ucontext = (ucontext_t *)context;
+#    if SANITIZER_FREEBSD
+  *pc = ucontext->uc_mcontext.mc_gpregs.gp_era;
+  *bp = ucontext->uc_mcontext.mc_gpregs.fp;
+  *sp = ucontext->uc_mcontext.mc_gpregs.sp;
+#    else
   *pc = ucontext->uc_mcontext.__pc;
   *bp = ucontext->uc_mcontext.__gregs[22];
   *sp = ucontext->uc_mcontext.__gregs[3];
+#    endif
 #  else
 #    error "Unsupported arch"
 #  endif

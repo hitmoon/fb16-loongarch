@@ -66,6 +66,9 @@ SUBDIR+=	${SD_CFI}
 SUBDIR+=	${SD_SAFESTACK}
 SUBDIR+=	${SD_STATS}
 SUBDIR+=	${SD_UBSAN}
+.elif ${MACHINE_CPUARCH} == "loongarch"
+SUBDIR+=	${SD_STATS}
+SUBDIR+=	${SD_UBSAN}
 .elif ${MACHINE_CPUARCH} == "powerpc"
 . if ${MACHINE_ARCH} == "powerpc64"
 SUBDIR+=	${SD_ASAN}
