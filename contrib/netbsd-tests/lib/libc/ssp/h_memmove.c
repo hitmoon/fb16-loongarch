@@ -41,7 +41,11 @@ main(int argc, char *argv[])
 	char b[10];
 	int len =  atoi(argv[1]);
 
+#ifdef __FreeBSD__
+	(void)memmove(b, "102020202020202020", len);
+#else
 	(void)memmove(b, "1020202020202", len);
+#endif
 	(void)printf("%*.*s\n", len, len, b);
 
 	return 0;

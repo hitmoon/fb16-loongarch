@@ -184,7 +184,7 @@ memcpy_body()
 	h_pass "$prog 10"
 	# Begin FreeBSD
 	if true; then
-		h_fail "$prog 13"
+		h_fail "$prog 17"
 	else
 	# End FreeBSD
 	h_fail "$prog 11"
@@ -205,7 +205,7 @@ memmove_body()
 	h_pass "$prog 10"
 	# Begin FreeBSD
 	if true; then
-		h_fail "$prog 13"
+		h_fail "$prog 17"
 	else
 	# End FreeBSD
 	h_fail "$prog 11"
@@ -226,7 +226,7 @@ memset_body()
 	h_pass "$prog 10"
 	# Begin FreeBSD
 	if true; then
-		h_fail "$prog 13"
+		h_fail "$prog 17"
 	else
 	# End FreeBSD
 	h_fail "$prog 11"
