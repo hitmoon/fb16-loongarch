@@ -40,13 +40,18 @@ options 	IPFIREWALL_DEFAULT_TO_ACCEPT # Do not block traffic by default
 options 	LIBALIAS		# Required by IPFIREWALL_NAT
 options 	IPFIREWALL_NAT		# ipfw(4) in-kernel NAT
 options 	IPDIVERT		# ipdivert(4) divert sockets
+options 	DUMMYNET		# dummynet(4) tests
 options 	IPFILTER		# ipf(4) packet filter
+options 	IPFILTER_LOG		# ipf(4) logging (matches ipl.ko / sbin/ipf ABI)
+options 	IPFILTER_LOOKUP		# ipf(4) lookup tables (matches ipl.ko / sbin/ipf ABI)
 
 # Networking, crypto, and virtual interface tests
 options 	IPSEC			# IPsec tests (GENERIC has device crypto)
 device		enc			# IPsec enc(4) interface
-options 	SCTP			# SCTP tests
+# GENERIC already enables options SCTP_SUPPORT; static options SCTP causes
+# sctp_module.c MOD_LOAD EEXIST and hides sctp from kldstat -m.  Use kldload sctp.
 device		epair			# Virtual Ethernet pair (VNET tests)
+device		if_bridge		# Bridge tests
 device		carp			# CARP tests
 device		gre			# GRE tunnel tests
 device		wg			# WireGuard (if_wg) tests
@@ -55,11 +60,13 @@ device		geneve			# GENEVE tunnel tests
 
 # MAC framework modules
 options 	MAC_DO			# mac_do(4) tests
-options 	MAC_BSDEXTENDED		# mac_bsdextended(4) tests
+# mac_bsdextended is incompatible with the 757 fusefs tests; load
+# mac_bsdextended.ko manually when testing it.
 
 # Audio subsystem (usr.sbin/mixer tests)
 device		sound			# Generic sound driver
-device		snd_dummy		# Dummy audio device
+# Built-in snd_dummy registers as nexus/snd_dummy rather than kmod snd_dummy,
+# so mixer_test skips it; use kldload snd_dummy when running mixer tests.
 
 # Kernel coverage (sys/kern/kcov tests).  Left disabled by default because
 # options COVERAGE instruments every kernel function edge with sanitize-cov.
