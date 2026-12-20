@@ -242,7 +242,7 @@ set_dbregs(struct thread *td, struct dbreg *regs)
 	return (0);
 }
 
-void
+int
 exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 {
 	struct trapframe *tf;
@@ -280,6 +280,8 @@ exec_setregs(struct thread *td, struct image_params *imgp, uintptr_t stack)
 		fpe_state_load(td);
 		critical_exit();
 	}
+
+	return (0);
 }
 
 /* Sanity check these are the same size, they will be memcpy'd to and from */
