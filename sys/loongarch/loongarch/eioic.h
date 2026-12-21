@@ -32,6 +32,7 @@ struct eioic_softc {
 	struct mtx		mtx;
 	uint32_t		enabled[8];
 	uint16_t		nodes;
+	bool			cpu_encode;
 };
 
 /*

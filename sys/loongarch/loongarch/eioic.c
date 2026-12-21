@@ -89,9 +89,64 @@ eiointc_enable_extioi(void)
 	la_iocsr_write64(misc, LA_IOCSR_MISC_FUNC);
 }
 
-static void
-eioic_init_router(int vec_count)
+static bool
+eioic_is_virt_platform(void)
 {
+	phandle_t root;
+
+	if ((la_iocsr_read64(LA_IOCSR_FEATURES) & LA_IOCSRF_VM) != 0)
+		return (true);
+	root = OF_peer(0);
+	if (root != 0 && root != (phandle_t)-1 &&
+	    ofw_bus_node_is_compatible(root, "linux,dummy-loongson3"))
+		return (true);
+	return (false);
+}
+
+static void
+eioic_init_virt(struct eioic_softc *sc)
+{
+	uint32_t features, want;
+
+	if (!eioic_is_virt_platform())
+		return;
+
+	features = la_iocsr_read32(LA_IOCSR_EXTIOI_VIRT_FEATURES);
+	if (features == 0 || features == ~0U)
+		return;
+	if ((features & (LA_EXTIOI_HAS_VIRT_EXTENSION |
+	    LA_EXTIOI_HAS_CPU_ENCODE)) !=
+	    (LA_EXTIOI_HAS_VIRT_EXTENSION | LA_EXTIOI_HAS_CPU_ENCODE))
+		return;
+
+	/*
+	 * EXTIOI_VIRT_CONFIG feature bits can only be changed while
+	 * EXTIOI_ENABLE is clear (firmware or eiointc_enable_extioi() may
+	 * have already set it).  Disable first and verify readback is 0 so
+	 * unmapped IOCSRs cannot false-positive, then enable linear CPU
+	 * encoding.
+	 */
+	la_iocsr_write32(0, LA_IOCSR_EXTIOI_VIRT_CONFIG);
+	if (la_iocsr_read32(LA_IOCSR_EXTIOI_VIRT_CONFIG) != 0)
+		return;
+
+	want = LA_EXTIOI_ENABLE | LA_EXTIOI_ENABLE_CPU_ENCODE;
+	la_iocsr_write32(want, LA_IOCSR_EXTIOI_VIRT_CONFIG);
+	if (la_iocsr_read32(LA_IOCSR_EXTIOI_VIRT_CONFIG) == want) {
+		sc->cpu_encode = true;
+		device_printf(sc->dev,
+		    "virt extension enabled (features=0x%x, linear CPU routing)\n",
+		    features);
+	} else {
+		la_iocsr_write32(LA_EXTIOI_ENABLE,
+		    LA_IOCSR_EXTIOI_VIRT_CONFIG);
+	}
+}
+
+static void
+eioic_init_router(struct eioic_softc *sc)
+{
+	u_int vec_count = sc->vec_count;
 	int i, ngroups;
 	uint32_t bit, data;
 
@@ -122,11 +177,14 @@ eioic_init_router(int vec_count)
 		    LA_IOCSR_EXTIOI_IPMAP_BASE + i * 4);
 
 	/*
-	 * Route: deliver every vector to Node-0 Core-0.  The low nibble of
-	 * each byte is a core bitmap (BIT(core)), so 0 means no core -- use
-	 * BIT(0).  (pic_bind_intr can re-route individual vectors later.)
+	 * Route: deliver every vector to CPU 0.
+	 *
+	 * With the virtual EIOINTC linear CPU encoding extension enabled,
+	 * each byte holds the target CPU ID directly (0 for CPU 0).
+	 * In legacy/hardware bitmap mode, the low nibble is a core bitmap
+	 * (BIT(core)), so 0 means no core -- use BIT(0).
 	 */
-	bit = (1u << 0);
+	bit = sc->cpu_encode ? 0u : (1u << 0);
 	data = bit | (bit << 8) | (bit << 16) | (bit << 24);
 	for (i = 0; i < vec_count / 4; i++)
 		la_iocsr_write32(data,
@@ -157,6 +215,12 @@ static void
 eioic_write_enable(struct eioic_softc *sc, u_int group)
 {
 	u_int node;
+
+	if (sc->cpu_encode) {
+		la_iocsr_write32(sc->enabled[group],
+		    LA_IOCSR_EXTIOI_EN_BASE + group * 4);
+		return;
+	}
 
 	for (node = 0; node < 16; node++) {
 		if ((sc->nodes & (1U << node)) != 0)
@@ -214,6 +278,30 @@ eiointc_bind_vector(device_t dev, u_int vector, struct intr_irqsrc *isrc)
 	if (pcpu_find(cpu) == NULL)
 		return (EINVAL);
 	hwid = cpu;
+	if (sc->cpu_encode) {
+		uint32_t reg, val;
+
+		if (hwid >= 256)
+			return (EINVAL);
+
+		mtx_lock_spin(&sc->mtx);
+		enabled = sc->enabled[vector / 32];
+		sc->enabled[vector / 32] &= ~(1U << (vector % 32));
+		eioic_write_enable(sc, vector / 32);
+
+		reg = LA_IOCSR_EXTIOI_ROUTE_BASE + (vector & ~3U);
+		shift = (vector % 4) * 8;
+		val = la_iocsr_read32(reg);
+		val &= ~(0xffU << shift);
+		val |= (hwid & 0xffU) << shift;
+		la_iocsr_write32(val, reg);
+
+		sc->enabled[vector / 32] = enabled;
+		eioic_write_enable(sc, vector / 32);
+		CPU_SETOF(cpu, &isrc->isrc_cpu);
+		mtx_unlock_spin(&sc->mtx);
+		return (0);
+	}
 	target = hwid / EIOIC_CORES_PER_NODE;
 	if (target >= 16)
 		return (EINVAL);
@@ -383,7 +471,8 @@ eioic_attach(device_t dev)
 	sc->vec_count = VEC_COUNT;
 
 	eiointc_enable_extioi();
-	eioic_init_router(sc->vec_count);
+	eioic_init_virt(sc);
+	eioic_init_router(sc);
 	sc->nodes = 1;
 	for (irq = 0; irq < nitems(sc->enabled); irq++)
 		sc->enabled[irq] = UINT32_MAX;
