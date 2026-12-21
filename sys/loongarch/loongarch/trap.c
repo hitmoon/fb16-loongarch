@@ -205,6 +205,11 @@ dump_regs(struct trapframe *frame)
 	printf("ecfg: 0x%016lx\n", frame->tf_ecfg);
 	printf("estat: 0x%016lx\n", frame->tf_estat);
 	printf("badvaddr: 0x%016lx\n", frame->tf_badvaddr);
+	printf("badi: 0x%08x\n", (uint32_t)la_csr_read32(LA_CSR_BADI));
+#ifdef INVARIANTS
+	printf("save2(era): 0x%016lx\n", la_csr_read64(EXP_SAVE2));
+	printf("save3(prev_era): 0x%016lx\n", la_csr_read64(EXP_SAVE3));
+#endif
 }
 
 static void
