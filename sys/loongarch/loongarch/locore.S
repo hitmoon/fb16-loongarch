@@ -326,9 +326,11 @@ create_pagetables_to_l2:
 
 
 	/*
-	 * Handle Huge directory operands without executing LDDIR on them.
-	 * Preserve an existing level tag; otherwise add this walk's level.
-	 * Ordinary directory loads still use LDDIR, and LDPTE splits Huge leaves.
+	 * Handle Huge directory and leaf operands without executing LDDIR or
+	 * LDPTE on them.  Preserve an existing level tag; otherwise add this
+	 * walk's level.  Ordinary directory loads still use LDDIR and 4K/16K
+	 * leaves still use LDPTE; Huge leaves are split into TLBRELO0/1 and
+	 * TLBREHI in software to avoid 3A6000 LVZ guest LDPTE mis-execution.
 	 */
 	.macro refill_soft_directory level
 	andi	$t1, $t0, PTE_HUGE
@@ -357,12 +359,54 @@ handle_tlbrefill:
 	refill_soft_directory 3
 	refill_soft_directory 2
 	refill_soft_directory 1
+	andi	$t1, $t0, PTE_HUGE
+	bnez	$t1, .Lrefill_huge
 	ldpte	$t0, 0
 	ldpte	$t0, 1
+.Lrefill_fill:
 	tlbfill
 	csrrd	$t1, LA_CSR_SAVE5
 	csrrd	$t0, LA_CSR_TLBRSAVE
 	ertn
+.Lrefill_huge:
+	/*
+	 * Split Huge leaf PTE into TLBRELO0/TLBRELO1/TLBREHI in software
+	 * without executing LDPTE on a Huge operand.  refill_soft_directory
+	 * leaves bits [14:13] = 0 for L2 huge pages (2MB/32MB) and 1 for
+	 * L1 huge pages (1GB/64GB).
+	 */
+	bstrpick.d $t1, $t0, 14, 13
+	bnez	$t1, .Lrefill_huge_l1
+	/* L2 huge page: half-page size = L2_SHIFT - 1 (20 for 4K, 24 for 16K). */
+	bstrpick.d $t1, $t0, 12, 12	/* extract PTE_HUGE_G */
+	bstrins.d $t0, $zero, 14, 12	/* clear HUGE_G and level tag */
+	bstrins.d $t0, $t1, 6, 6	/* replace PTE_HUGE with PTE_G */
+	move	$t1, $t0
+	csrwr	$t1, LA_CSR_TLBRELO0
+	lu12i.w	$t1, (1 << (L2_SHIFT - 1 - 12))
+	add.d	$t0, $t0, $t1
+	csrwr	$t0, LA_CSR_TLBRELO1
+	csrrd	$t0, LA_CSR_TLBREHI
+	ori	$t1, $zero, (L2_SHIFT - 1)
+	bstrins.d $t0, $t1, 5, 0
+	csrwr	$t0, LA_CSR_TLBREHI
+	b	.Lrefill_fill
+.Lrefill_huge_l1:
+	/* L1 huge page: half-page size = L1_SHIFT - 1 (29 for 4K, 35 for 16K). */
+	bstrpick.d $t1, $t0, 12, 12	/* extract PTE_HUGE_G */
+	bstrins.d $t0, $zero, 14, 12	/* clear HUGE_G and level tag */
+	bstrins.d $t0, $t1, 6, 6	/* replace PTE_HUGE with PTE_G */
+	move	$t1, $t0
+	csrwr	$t1, LA_CSR_TLBRELO0
+	ori	$t1, $zero, 1
+	slli.d	$t1, $t1, (L1_SHIFT - 1)
+	add.d	$t0, $t0, $t1
+	csrwr	$t0, LA_CSR_TLBRELO1
+	csrrd	$t0, LA_CSR_TLBREHI
+	ori	$t1, $zero, (L1_SHIFT - 1)
+	bstrins.d $t0, $t1, 5, 0
+	csrwr	$t0, LA_CSR_TLBREHI
+	b	.Lrefill_fill
 .Lrefill_legacy_walk:
 	csrrd	$t0, LA_CSR_PGD
 	lddir	$t0, $t0, 3

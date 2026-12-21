@@ -274,7 +274,13 @@
 #define	LA_CSR_STFILL		(_UL(1) << LA_CSR_STFILL_SHIFT)
 
 #define	LA_CSR_TLBRENTRY	0x88
-#define	LA_CSR_TLBRSAVE	0x8b
+#define	LA_CSR_TLBRBADV		0x89
+#define	LA_CSR_TLBRERA		0x8a
+#define	LA_CSR_TLBRSAVE		0x8b
+#define	LA_CSR_TLBRELO0		0x8c
+#define	LA_CSR_TLBRELO1		0x8d
+#define	LA_CSR_TLBREHI		0x8e
+#define	LA_CSR_TLBRPRMD		0x8f
 
 #define	LA_CSR_DMWIN0		0x180
 #define	LA_DMW_PABITS		48
