@@ -213,15 +213,16 @@ virtdone:
 	li.d		$t1, LA_CSR_STFILL
 	csrxchg		$t0, $t1, LA_CSR_IMPCTL1
 
-	la.pcrel	$t0, Lbss
-        ld.d		$t0, $t0, 0         # clear .bss
-        st.d            $zero, $t0, 0
+	la.pcrel	$t0, Lbss 	/* clear bss */
+	ld.d		$t0, $t0, 0
 	la.pcrel	$t1, Lend
 	ld.d		$t1, $t1, 0
+	bgeu		$t0, $t1, 2f
 1:
-        addi.d          $t0, $t0, 8
-        st.d            $zero, $t0, 0
-        bne             $t0, $t1, 1b
+	st.d		$zero, $t0, 0
+	addi.d		$t0, $t0, 8
+	bltu		$t0, $t1, 1b
+2:
 
         /* KSave4 used for percpu base, initialized as 0 */
         csrwr           $zero, PERCPU_BASE_KSAVE
