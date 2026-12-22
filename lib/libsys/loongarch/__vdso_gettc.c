@@ -36,7 +36,7 @@
 static inline uint64_t
 loongarch_rdtime(void)
 {
-	u_long val;
+	uint64_t val;
 
 	__asm __volatile("rdtime.d %0, $zero" : "=r" (val));
 	return (val);
