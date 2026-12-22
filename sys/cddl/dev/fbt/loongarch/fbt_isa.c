@@ -31,6 +31,9 @@
  */
 
 #include <sys/param.h>
+#include <sys/kdb.h>
+#include <sys/smp.h>
+#include <sys/systm.h>
 
 #include <sys/dtrace.h>
 
@@ -77,6 +80,13 @@ fbt_invop(uintptr_t addr, struct trapframe *frame, uintptr_t rval __unused)
 	return (0);
 }
 
+static void
+fbt_icache_sync_cb(void *arg __unused)
+{
+
+	flush_icache();
+}
+
 void
 fbt_patch_tracepoint(fbt_probe_t *fbt, fbt_patchval_t val)
 {
@@ -89,7 +99,12 @@ fbt_patch_tracepoint(fbt_probe_t *fbt, fbt_patchval_t val)
 
 	*(volatile fbt_patchval_t *)PHYS_TO_DMAP(pa) = val;
 	mb();
-	flush_icache();
+	if (smp_started && mp_ncpus > 1 && !KERNEL_PANICKED() && !kdb_active) {
+		smp_rendezvous(smp_no_rendezvous_barrier, fbt_icache_sync_cb,
+		    smp_no_rendezvous_barrier, NULL);
+	} else {
+		flush_icache();
+	}
 }
 
 int

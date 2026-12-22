@@ -55,7 +55,7 @@ END(dtrace_membar_consumer)
  * dtrace_icookie_t dtrace_interrupt_disable(void)
  */
 ENTRY(dtrace_interrupt_disable)
-	li.d	$a0, 1
+	move	$a0, $zero
 	li.d	$t0, LA_CSR_CRMD_IE
 	csrxchg	$a0, $t0, LA_CSR_CRMD
 	andi	$a0, $a0, LA_CSR_CRMD_IE
@@ -66,7 +66,6 @@ END(dtrace_interrupt_disable)
  * void dtrace_interrupt_enable(dtrace_icookie_t cookie)
  */
 ENTRY(dtrace_interrupt_enable)
-	ori	$a0, $a0, 1
 	li.d	$t0, LA_CSR_CRMD_IE
 	csrxchg	$a0, $t0, LA_CSR_CRMD
 	jr	$ra

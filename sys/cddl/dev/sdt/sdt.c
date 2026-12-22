@@ -55,6 +55,10 @@
 #include <sys/queue.h>
 #include <sys/sdt.h>
 
+#ifdef __loongarch__
+#include <machine/cpufunc.h>
+#endif
+
 #include <sys/dtrace.h>
 #include <sys/dtrace_bsd.h>
 
@@ -252,6 +256,9 @@ sdt_probe_update_cb(void *_arg)
 		atomic_add_rel_int(&arg->arrived, 1);
 		while (atomic_load_acq_int(&arg->done) == 0)
 			cpu_spinwait();
+#ifdef __loongarch__
+		flush_icache();
+#endif
 		return;
 	} else {
 		while (atomic_load_acq_int(&arg->arrived) != mp_ncpus - 1)

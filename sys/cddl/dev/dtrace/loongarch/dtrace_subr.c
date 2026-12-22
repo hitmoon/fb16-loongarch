@@ -35,6 +35,8 @@
 #include <sys/dtrace_bsd.h>
 #include <cddl/dev/dtrace/dtrace_cddl.h>
 #include <machine/vmparam.h>
+#include <machine/cpu.h>
+#include <machine/cpufunc.h>
 #include <machine/loongarchreg.h>
 #include <machine/clock.h>
 #include <machine/frame.h>
@@ -123,17 +125,50 @@ dtrace_toxic_ranges(void (*func)(uintptr_t base, uintptr_t limit))
 	(*func)(0, (uintptr_t)VM_MIN_KERNEL_ADDRESS);
 }
 
+static uint64_t nsec_scale;
+
+#define	SCALE_SHIFT	25
+
+static void
+dtrace_gethrtime_init(void *arg __unused)
+{
+	uint32_t res, base_freq, cfm, cfd;
+	uint64_t freq;
+
+	res = la_cpucfg_read(LA_CPUCFG_EXT1);
+	if ((res & LA_CPUCFG2_LLFTP) == 0)
+		return;
+	base_freq = la_cpucfg_read(LA_CPUCFG_FREQ);
+	res = la_cpucfg_read(LA_CPUCFG_FREQ_SCALE);
+	cfm = res & 0xffff;
+	cfd = (res >> 16) & 0xffff;
+	if (base_freq == 0 || cfm == 0 || cfd == 0)
+		return;
+
+	freq = (uint64_t)base_freq * cfm / cfd;
+	if (freq == 0)
+		return;
+	nsec_scale = (1000000000ULL << SCALE_SHIFT) / freq;
+}
+SYSINIT(dtrace_gethrtime_init, SI_SUB_DTRACE, SI_ORDER_ANY,
+    dtrace_gethrtime_init, NULL);
+
 /*
  * DTrace needs a high resolution time function which can
  * be called from a probe context and guaranteed not to have
  * instrumented with probes itself.
  *
- * Returns nanoseconds since boot.
+ * Returns nanoseconds from the constant-frequency rdtime counter,
+ * falling back to tick-resolution uptime if unavailable.
  */
 uint64_t
 dtrace_gethrtime(void)
 {
 	struct timespec curtime;
+
+	if (nsec_scale != 0)
+		return ((uint64_t)(((__uint128_t)rdtime() * nsec_scale) >>
+		    SCALE_SHIFT));
 
 	dtrace_getnanouptime(&curtime);
 
@@ -202,12 +237,27 @@ dtrace_trap(struct trapframe *frame, u_int type)
 
 void
 dtrace_probe_error(dtrace_state_t *state, dtrace_epid_t epid, int which,
-    int fault, int fltoffs, uintptr_t illval __unused)
+    int fault, int fltoffs, uintptr_t illval)
 {
+	struct trapframe tf, *otf;
 
+	/*
+	 * The ERROR probe has six arguments and dtrace_probe() takes five.
+	 * Leave all six where dtrace_getarg() looks for an invop probe's.
+	 */
+	bzero(&tf, sizeof(tf));
+	tf.tf_a[0] = (uintptr_t)state;
+	tf.tf_a[1] = epid;
+	tf.tf_a[2] = which;
+	tf.tf_a[3] = fault;
+	tf.tf_a[4] = fltoffs;
+	tf.tf_a[5] = illval;
+	otf = curthread->t_dtrace_trapframe;
+	curthread->t_dtrace_trapframe = &tf;
 	dtrace_probe(dtrace_probeid_error, (uint64_t)(uintptr_t)state,
 	    (uintptr_t)epid,
 	    (uintptr_t)which, (uintptr_t)fault, (uintptr_t)fltoffs);
+	curthread->t_dtrace_trapframe = otf;
 }
 
 static int32_t
