@@ -19,6 +19,7 @@ device		ahci
 
 device		mii
 device		rgephy
+device		rtre
 
 
 options 	HZ=100

@@ -2928,6 +2928,8 @@ dev/rge/if_rge_sysctl.c		optional rge
 dev/rl/if_rl.c			optional rl pci
 dev/rndtest/rndtest.c		optional rndtest
 #
+dev/rtre/if_rtre.c		optional rtre pci \
+	compile-with "${NORMAL_C} -DENABLE_INTERRUPT_MITIGATIN -Wno-error=pointer-sign -Wno-error=format-invalid-specifier -Wno-error=format-extra-args -Wno-error=address-of-packed-member -Wno-error=implicit-function-declaration -Wno-error=enum-compare -Wno-error=format -Wno-error=incompatible-pointer-types-discards-qualifiers"
 dev/rtsx/rtsx.c			optional rtsx pci
 #
 dev/rtwn/if_rtwn.c		optional rtwn

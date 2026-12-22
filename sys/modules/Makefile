@@ -361,6 +361,7 @@ SUBDIR=	\
 	rge \
 	rl \
 	${_rockchip} \
+	rtre \
 	rtsx \
 	${_rtw88} \
 	${_rtw89} \
