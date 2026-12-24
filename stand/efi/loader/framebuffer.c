@@ -890,7 +890,6 @@ command_gop(int argc, char *argv[])
 	struct efi_fb efifb;
 	EFI_STATUS status;
 	u_int mode;
-	extern bool ignore_gop_blt;
 
 	if (gop == NULL) {
 		snprintf(command_errbuf, sizeof(command_errbuf),
@@ -921,16 +920,17 @@ command_gop(int argc, char *argv[])
 		(void) cons_update_mode(true);
 	} else if (strcmp(argv[1], "blt") == 0) {
 		/*
-		 * "blt on" does allow gop->Blt() to be used (default).
-		 * "blt off" does block gop->Blt() to be used and use
-		 * software rendering instead.
+		 * "blt on" allows gop->Blt() to be used (default).
+		 * "blt off" blocks gop->Blt() and uses software rendering.
+		 * Route through the env var so the "gop blt" command and the
+		 * ignore_gop_blt loader.conf option are the same switch.
 		 */
 		if (argc != 3)
 			goto usage;
 		if (strcmp(argv[2], "on") == 0)
-			ignore_gop_blt = false;
+			(void) setenv("ignore_gop_blt", "NO", 1);
 		else if (strcmp(argv[2], "off") == 0)
-			ignore_gop_blt = true;
+			(void) setenv("ignore_gop_blt", "YES", 1);
 		else
 			goto usage;
 	} else if (strcmp(argv[1], "off") == 0) {
