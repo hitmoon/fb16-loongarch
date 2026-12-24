@@ -352,6 +352,12 @@ dialog_menu_main()
 	f_count n $ZFSBOOT_DISKS
 	{ [ $n -eq 1 ] && disks_grammar=$msg_disk_singular; } ||
 		disks_grammar=$msg_disk_plural # grammar
+	local pscheme=
+	if [ -z "$ZFSBOOT_UEFI_ONLY" ]; then
+		pscheme="'P $msg_partition_scheme'
+		               '$ZFSBOOT_PARTITION_SCHEME ($ZFSBOOT_BOOT_TYPE)'
+		               '$msg_partition_scheme_help'"
+	fi
 	local menu_list="
 		'>>> $msg_install'      '$msg_install_desc'
 		                        '$msg_install_help'
@@ -369,9 +375,7 @@ dialog_menu_main()
 		                        '$msg_force_4k_sectors_help'
 		'E $msg_encrypt_disks'  '$usegeli'
 		                        '$msg_encrypt_disks_help'
-		'P $msg_partition_scheme'
-		               '$ZFSBOOT_PARTITION_SCHEME ($ZFSBOOT_BOOT_TYPE)'
-		               '$msg_partition_scheme_help'
+		$pscheme
 		'S $msg_swap_size'      '$ZFSBOOT_SWAP_SIZE'
 		                        '$msg_swap_size_help'
 		'M $msg_swap_mirror'    '$swapmirror'
@@ -1008,8 +1012,10 @@ zfs_create_diskpart()
 	fi
 	if [ "$isswapmirror" ]; then
 		# This is not the first disk in the mirror, do nothing
+		:
 	elif [ ${swapsize:-0} -eq 0 ]; then
 		# If swap is 0 sized, don't add it to fstab
+		:
 	elif [ "$ZFSBOOT_SWAP_MIRROR" ]; then
 		f_eval_catch $funcname printf "$PRINTF_FSTAB" \
 		             /dev/mirror/swap$suffix none swap sw 0 0 \
@@ -1555,10 +1561,11 @@ done
 # Determine default boot type
 #
 case $(uname -m) in
-arm64|riscv)
-	# We support only UEFI boot for arm64 and riscv.
-	: ${ZFSBOOT_BOOT_TYPE:=UEFI}
-	: ${ZFSBOOT_PARTITION_SCHEME:=GPT}
+arm64|riscv|loongarch)
+	# We support only UEFI boot for arm64, riscv and loongarch.
+	ZFSBOOT_BOOT_TYPE=UEFI
+	ZFSBOOT_PARTITION_SCHEME=GPT
+	ZFSBOOT_UEFI_ONLY=1
 	;;
 *)
 	# If the system was booted with UEFI, set the default boot type to UEFI

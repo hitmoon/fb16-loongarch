@@ -37,6 +37,7 @@ get_uefi_bootname() {
         i386) echo bootia32 ;;
         arm) echo bootarm ;;
         riscv) echo bootriscv64 ;;
+        loongarch64) echo bootloongarch64 ;;
         *) die "machine type $(uname -m) doesn't support UEFI" ;;
     esac
 }

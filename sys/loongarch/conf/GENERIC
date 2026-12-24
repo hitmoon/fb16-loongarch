@@ -95,6 +95,7 @@ device		pci
 # Block devices
 device		scbus
 device		da
+device		cd		# CD-ROM
 
 # VirtIO support
 device		virtio			# Generic VirtIO bus (required)

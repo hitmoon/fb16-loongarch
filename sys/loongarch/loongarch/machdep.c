@@ -57,6 +57,7 @@
 #include <sys/sched.h>
 #include <sys/signalvar.h>
 #include <sys/syscallsubr.h>
+#include <sys/sysctl.h>
 #include <sys/sysent.h>
 #include <sys/sysproto.h>
 #include <sys/tslog.h>
@@ -126,6 +127,11 @@ extern int *end;
 extern void cpu_exception_handler(void);
 
 static char static_kenv[PAGE_SIZE];
+
+SYSCTL_CONST_STRING(_machdep, OID_AUTO, bootmethod, CTLFLAG_RD, "UEFI",
+    "System firmware boot method");
+SYSCTL_CONST_STRING(_machdep, OID_AUTO, efi_arch, CTLFLAG_RD, "loongarch64",
+    "EFI Firmware Architecture");
 
 static void
 cpu_startup(void *dummy)
