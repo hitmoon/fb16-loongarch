@@ -85,6 +85,7 @@
 #include <sys/param.h>
 #include <assert.h>
 #include <stand.h>
+#include <strings.h>
 #include <teken.h>
 #include <gfx_fb.h>
 #include <sys/font.h>
@@ -164,10 +165,10 @@ static const int vga_to_cons_colors[NCOLORS] = {
 };
 
 /*
- * It is reported very slow console draw in some systems.
- * in order to exclude buggy gop->Blt(), we want option
- * to use direct draw to framebuffer and avoid gop->Blt.
- * Can be toggled with "gop" command.
+ * It is reported very slow console draw in some systems.  In order to
+ * exclude buggy gop->Blt(), we want option to use direct draw to
+ * framebuffer and avoid gop->Blt.  Can be toggled with "gop" command or
+ * the ignore_gop_blt loader.conf option (see the env hook below).
  */
 bool ignore_gop_blt = false;
 
@@ -184,6 +185,16 @@ static int font_set(struct env_var *, int, const void *);
 static void * allocate_glyphbuffer(uint32_t, uint32_t);
 static void gfx_fb_cursor_draw(teken_gfx_t *, const teken_pos_t *, bool);
 
+static int
+ignore_gop_blt_set(struct env_var *ev, int flags, const void *value)
+{
+	const char *v = value;
+
+	ignore_gop_blt = strcasecmp(v, "YES") == 0;
+	env_setenv(ev->ev_name, flags | EV_NOHOOK, value, NULL, NULL);
+	return (CMD_OK);
+}
+
 /*
  * Initialize gfx framework.
  */
@@ -195,6 +206,10 @@ gfx_framework_init(void)
 	 */
 	(void) insert_font(NULL, FONT_BUILTIN);
 	gfx_interp_ref();	/* Draw in the gfx interpreter for this thing */
+
+	/* Register before loader.conf is parsed. */
+	env_setenv("ignore_gop_blt", EV_VOLATILE, "NO",
+	    ignore_gop_blt_set, env_nounset);
 }
 
 static uint8_t *

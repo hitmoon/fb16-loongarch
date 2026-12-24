@@ -375,6 +375,17 @@ If EDID is not available, the default resolution is 800x600 (if available).
 .Va screen.width ,
 .Va screen.depth
 are set by loader when loader is using framebuffer mode to draw the screen.
+.It Va ignore_gop_blt
+.Pq Dq NO
+Set to
+.Dq YES
+to bypass the firmware Graphics Output Protocol
+.Dq Blt
+service and render the EFI console directly into the framebuffer.
+Use this on systems whose firmware Blt garbles the screen.
+It is the same switch controlled by the
+.Dq gop blt on|off
+loader command.
 .It Va efi_max_resolution
 .It Va vbe_max_resolution
 Specify the maximum desired resolution for the EFI or VBE framebuffer console.
