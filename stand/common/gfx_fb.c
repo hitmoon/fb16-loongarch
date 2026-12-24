@@ -200,7 +200,11 @@ gfx_framework_init(void)
 static uint8_t *
 gfx_get_fb_address(void)
 {
-	return (ptov((uint32_t)gfx_state.tg_fb.fb_addr));
+	/*
+	 * Don't truncate the 64-bit physical address; the LS7A framebuffer is
+	 * mapped above 4 GiB.
+	 */
+	return (ptov(gfx_state.tg_fb.fb_addr));
 }
 
 /*
